@@ -45,6 +45,8 @@ export class FakeServe {
   /** 書き出しの後に GET topic で返す Premiere の依頼の状態（順に。null なら依頼を出さない前の serve） */
   premiere: ('queued' | 'running' | 'done' | 'error')[] | null = null;
   premiereMessage = '';
+  /** 新しい serve：効果音・画像を決める間は依頼にする（GET /api/jobs で返す状態の順） */
+  shortJob: ('queued' | 'running' | 'done' | 'error')[] | null = null;
 
   bytesUrls: string[] = [];
   bytes: BytesTransport = async (url) => {
@@ -71,6 +73,14 @@ export class FakeServe {
       this.saved.push(b);
       return json(200, { ...b.doc, revision: this.revision });
     }
+    if (method === 'POST' && path === '/api/v/20261017/t/2/short' && this.shortJob) {
+      this.shorts.push(this.revision);
+      return json(202, { job: this.shortItem('queued') });
+    }
+    if (method === 'GET' && path === '/api/jobs' && this.shortJob) {
+      const st = this.shortJob.length > 1 ? this.shortJob.shift()! : this.shortJob[0];
+      return json(200, [this.shortItem(st)]);
+    }
     if (method === 'POST' && path === '/api/v/20261017/t/2/short') {
       this.shorts.push(this.revision);
       return json(200, {
@@ -92,6 +102,21 @@ export class FakeServe {
     }
     return json(404, { error: '見つかりません' });
   };
+
+  shortItem(status: 'queued' | 'running' | 'done' | 'error') {
+    return {
+      id: 'job1',
+      origin: 'studio',
+      action: 'short',
+      video: '2026-10/20261017.mp4',
+      topics: [2],
+      status,
+      created: '2026-12-07T00:00:00+00:00',
+      step: status === 'running' ? 'BGM・効果音・画像を決めています' : '',
+      ...(status === 'done' ? { log: 'ドンを 2 つ付けました' } : {}),
+      ...(status === 'error' ? { error: 'Claude Code が失敗しました' } : {}),
+    };
+  }
 
   job(status: 'queued' | 'running' | 'done' | 'error') {
     const project = `/out/20261017/topic_02/20261017_topic_02_short_r${String(this.revision).padStart(4, '0')}.prproj`;

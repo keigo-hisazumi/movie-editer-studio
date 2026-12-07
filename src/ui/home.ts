@@ -1,5 +1,5 @@
 /**
- * 設定と、動画ごとのトピックの一覧。
+ * ホーム：設定と、元動画・トピック・依頼の一覧（library.ts。serve の API 2 から）。前の serve では、カットのあるトピックの一覧だけ。
  * - serve の URL（既定 http://127.0.0.1:8765。Windows など別の PC からは、Mac で `serve --lan` にしてその URL）
  * - movie-editer のフォルダ（アプリがメニューバーに常駐して serve --watch を動かし続ける。画面を閉じても止めない。
  *   ターミナルで起動した serve がすでに動いていれば、それを使う）
@@ -11,6 +11,7 @@ import { esc } from '../lib/fmt';
 import { listen } from '@tauri-apps/api/event';
 import { inTauri, restartServe, serveLog, serviceConfig, serviceStatus, setService, type EnvResult, type ServiceStatus } from '../lib/native';
 import { loadSettings, saveSettings } from '../lib/settings';
+import { Library } from './library';
 
 export interface HomeHost {
   api: Api;
@@ -84,18 +85,22 @@ export class Home {
   private readonly status: HTMLElement;
   private readonly list: HTMLElement;
   private readonly service: HTMLElement;
+  private readonly conn: HTMLDetailsElement;
+  private readonly hint: HTMLElement;
+  readonly library: Library;
 
   constructor(private readonly host: HomeHost) {
     const s = loadSettings();
     this.el = document.createElement('div');
     this.el.className = 'home';
     this.el.innerHTML = `
+      <details class="conn"><summary>接続の設定</summary>
       <form class="settings">
         <label>serve の URL</label>
         <div class="row"><input name="url" spellcheck="false"><button type="submit" class="primary">つなぐ</button></div>
         <label>movie-editer のフォルダ</label>
         <div class="row"><input name="repo" spellcheck="false" placeholder="この PC で serve を起動するときだけ（例 ~/movie-editer）"><button type="button" class="pick">選ぶ…</button></div>
-      </form>
+      </form></details>
       <div class="notice" hidden><span class="text"></span><button type="button" class="open-prepare">準備を開く</button></div>
       <div class="status"></div>
       <div class="service"><span class="line"></span><button type="button" class="restart" hidden>serve を再起動</button></div>
@@ -107,6 +112,11 @@ export class Home {
     this.status = this.el.querySelector('.status')!;
     this.list = this.el.querySelector('.topics')!;
     this.service = this.el.querySelector('.service')!;
+    this.conn = this.el.querySelector('.conn')!;
+    this.hint = this.el.querySelector('.hint')!;
+    this.library = new Library(this.host);
+    this.list.before(this.library.el);
+    this.library.el.hidden = true;
     this.url.value = s.serveUrl;
     this.repo.value = s.repo;
     this.service.querySelector('.restart')!.addEventListener('click', () => void this.restart());
@@ -186,9 +196,30 @@ export class Home {
     const err = await ensureServe(this.host.api, repo);
     if (err) {
       this.setStatus(esc(err), true);
+      this.conn.open = true;
       this.list.replaceChildren();
+      this.library.el.hidden = true;
+      this.library.stop();
       return;
     }
+    const st0 = await serviceStatus().catch(() => null);
+    this.showService(st0);
+    try {
+      if (await this.library.load()) {
+        this.setStatus('');
+        this.library.el.hidden = false;
+        this.list.hidden = true;
+        this.hint.hidden = true;
+        return;
+      }
+    } catch (e) {
+      this.setStatus(esc(e instanceof ApiError ? e.message : String(e)), true);
+      return;
+    }
+    // 前の serve：カットのあるトピックの一覧だけ
+    this.library.el.hidden = true;
+    this.list.hidden = false;
+    this.hint.hidden = false;
     let videos: VideoSummary[];
     try {
       videos = await this.host.api.videos();

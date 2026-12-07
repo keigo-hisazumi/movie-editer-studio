@@ -693,3 +693,164 @@ table.caps {
   white-space: pre-wrap;
   user-select: text;
 }
+
+/* ---------------------------------------------------------------- ホーム（元動画・トピック・依頼） */
+
+.conn summary {
+  color: var(--muted);
+  cursor: pointer;
+  margin-bottom: 6px;
+}
+
+.library {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(200px, 260px) 1fr;
+  grid-template-rows: 1fr minmax(120px, 30%);
+  gap: 10px;
+}
+
+.library .sources,
+.library .detail,
+.library .jobs {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  overflow: auto;
+  min-height: 0;
+}
+
+.library .jobs {
+  grid-column: 1 / -1;
+}
+
+.library .empty {
+  color: var(--muted);
+  padding: 10px 12px;
+}
+
+.library .chip {
+  display: inline-block;
+  font-size: 11px;
+  color: var(--muted);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 0 6px;
+  margin: 2px 4px 0 0;
+}
+
+.library .src {
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--line);
+  cursor: default;
+}
+
+.library .src:hover {
+  background: #2c2d33;
+}
+
+.library .src.sel {
+  background: #24525d;
+}
+
+.library .src .date {
+  color: var(--muted);
+  font-size: 11px;
+  margin-left: 8px;
+}
+
+.library .head {
+  position: sticky;
+  top: 0;
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  padding: 8px 12px;
+  background: var(--panel);
+  border-bottom: 1px solid var(--line);
+  z-index: 1;
+}
+
+.library .sel-count {
+  color: var(--muted);
+}
+
+.library .detail .actions {
+  padding: 0 12px 12px;
+}
+
+.library .topic {
+  display: grid;
+  grid-template-columns: 18px 26px 56px 1fr max-content max-content;
+  gap: 8px;
+  align-items: start;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--line);
+}
+
+.library .topic.nocut .title {
+  color: var(--muted);
+}
+
+.library .topic .id,
+.library .topic .start,
+.library .topic .summary,
+.library .topic summary {
+  color: var(--muted);
+}
+
+.library .topic summary {
+  cursor: pointer;
+  font-size: 12px;
+}
+
+.library .topic ul {
+  margin: 4px 0 0;
+  padding-left: 18px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.library .job {
+  padding: 5px 12px;
+  border-bottom: 1px solid var(--line);
+}
+
+.library .job .line {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.library .job .st {
+  min-width: 48px;
+  color: var(--muted);
+}
+
+.library .job.running .st {
+  color: var(--accent);
+}
+
+.library .job.error .st,
+.library .job .err {
+  color: var(--error);
+}
+
+.library .job .when,
+.library .job .step {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.library .job .err,
+.library .job pre {
+  white-space: pre-wrap;
+  user-select: text;
+  font-size: 12px;
+  margin: 4px 0 0;
+}
+
+.library .jobs > .head {
+  font-weight: bold;
+}

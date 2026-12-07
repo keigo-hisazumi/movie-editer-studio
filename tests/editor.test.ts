@@ -8,10 +8,10 @@ afterEach(() => {
   open = [];
 });
 
-function make(fake = new FakeServe(), opts: { premiereWaitMs?: number } = {}) {
+function make(fake = new FakeServe(), opts: { premiereWaitMs?: number; jobPollMs?: number } = {}) {
   const dialogs = new FakeDialogs();
   const player = new FakePlayer();
-  const e = new Editor(fake.api(), '20261017', 2, structuredClone(TOPIC), { fps: 30, peaks: new Array(900).fill(100) }, { player, dialogs, premierePollMs: 1, premiereWaitMs: opts.premiereWaitMs ?? 50 });
+  const e = new Editor(fake.api(), '20261017', 2, structuredClone(TOPIC), { fps: 30, peaks: new Array(900).fill(100) }, { player, dialogs, premierePollMs: 1, premiereWaitMs: opts.premiereWaitMs ?? 50, jobPollMs: opts.jobPollMs ?? 1 });
   document.body.append(e.el);
   e.timeline.resize(1100, 240);
   open.push(e);
@@ -311,6 +311,24 @@ test('「ショートを作る」：保存してからショートを作り、�
   const btn = [...e.el.querySelectorAll('button')].find((b) => b.title.includes('.prproj'))!;
   expect(btn.disabled).toBe(false);
   expect(btn.textContent).toBe('ショートを作る');
+});
+
+test('「ショートを作る」：効果音・画像を決める間は serve の依頼になり、終わるのを待ってから Premiere を待つ', async () => {
+  const fake = new FakeServe();
+  fake.shortJob = ['running', 'done'];
+  fake.premiere = ['done'];
+  fake.premiereMessage = 'プロジェクトを作りました';
+  const { e, dialogs } = make(fake, { jobPollMs: 1 });
+  expect(await e.makeShort()).toBe(true);
+  const [kind, title, msg] = dialogs.shown.at(-1)!;
+  expect([kind, title]).toEqual(['info', 'Premiere のプロジェクトを作りました']);
+  expect(msg).toContain('Claude Code が決めました');
+
+  const bad = new FakeServe();
+  bad.shortJob = ['error'];
+  const r = make(bad, { jobPollMs: 1 });
+  expect(await r.e.makeShort()).toBe(false);
+  expect(r.dialogs.shown.at(-1)!.slice(0, 3)).toEqual(['warn', 'ショートを作れませんでした', 'Claude Code が失敗しました']);
 });
 
 test('「ショートを作る」：作れなかった・Premiere が開いていないときも知らせる', async () => {
