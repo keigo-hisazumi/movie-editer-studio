@@ -36,7 +36,7 @@ pub fn expand_home(p: &str) -> PathBuf {
 /// GUI のアプリはターミナルの PATH を持たないので、Homebrew などのよくある入れ場所を足す（ffmpeg・claude・git を見つけるため）
 pub fn path_with_extras() -> String {
     let mut dirs: Vec<String> = std::env::var("PATH").unwrap_or_default().split(':').filter(|s| !s.is_empty()).map(String::from).collect();
-    for d in ["/opt/homebrew/bin", "/usr/local/bin", "~/.local/bin", "~/.claude/local", "~/.npm-global/bin", "~/.volta/bin", "~/.bun/bin"] {
+    for d in ["/opt/homebrew/bin", "/usr/local/bin", "~/.local/bin", "~/.claude/local", "~/.npm-global/bin", "~/.volta/bin", "~/.bun/bin", "~/.cargo/bin"] {
         let p = expand_home(d).display().to_string();
         if !dirs.contains(&p) && Path::new(&p).is_dir() {
             dirs.push(p);
