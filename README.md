@@ -14,6 +14,7 @@ movie-editer の AI が作ったカットと字幕を、Filmora を使わずに�
   - studio 自身が Homebrew・git・Python 3.12・Node.js・movie-editer のフォルダを、movie-editer があればその `shorts doctor --json` を確かめる
   - 必須が足りなければ serve を起動せず「準備」の画面を出す（ログイン時の起動でも）。項目ごとのボタンで直す：Homebrew で入れる・movie-editer を `~/Developer/movie-editer` に入れる・`shorts setup <項目>`・フォルダやファイルを選ぶ・手でやること（Homebrew の導入・GitHub と Claude Code のログイン・フルディスクアクセスなど）のやり方
   - 起動の少し後と 1 日 1 回、裏で詳しく確かめ（Firestore・`git fetch`）、movie-editer などに更新があればメニューバーと通知で知らせる。「準備」の「更新する」で `shorts setup update` して serve を起動し直す
+  - studio 自身も、同じときに Releases の「最新版」の `latest.json` を読み、新しい版があれば「準備」に「studio（このアプリ）」の項目を出して知らせる。「更新する」を押したときだけ、署名を確かめてから入れ、serve を止めてアプリを起動し直す（勝手には入れない。Mac だけ）
   - メニューバーの「準備・確認…」からいつでも開ける
   - 終わらせるのはメニューの「終了」か ⌘Q（依頼の処理中なら聞く）。ターミナルで起動した serve がすでに動いていれば、それを使う
 - **ホームで元動画・トピック・依頼を見て、頼む**（movie-editer の serve の API 2 から。前の serve ではカットのあるトピックの一覧だけ）
@@ -35,6 +36,8 @@ GitHub の Releases の「[最新版](https://github.com/keigo-hisazumi/movie-ed
 - Windows：[movie-editer-studio-windows.zip](https://github.com/keigo-hisazumi/movie-editer-studio/releases/download/latest/movie-editer-studio-windows.zip)
 
 1 回展開するとアプリが出てきます（Mac の Safari では自動で展開されます）。署名していないので、初回は Mac なら右クリック ▸ 開く、Windows なら「詳細情報 ▸ 実行」で開きます。Windows は WebView2（Windows 10・11 に入っている）を使います。
+
+一度入れた後（自動更新の入った版から）は、ダウンロードし直さなくても「準備」の画面の「更新する」で新しい版に上げられます（Mac）。版は `tauri.conf.json` の「メジャー.マイナー」と書き出しの CI の実行番号（例 `0.2.123`）。更新ファイルは更新用の鍵で署名していて（公開鍵は `tauri.conf.json` の `plugins.updater.pubkey`、秘密鍵は GitHub の Secrets `TAURI_SIGNING_PRIVATE_KEY`・`TAURI_SIGNING_PRIVATE_KEY_PASSWORD`）、アプリは署名の合わないものを入れません。
 
 ## 使い方
 

@@ -80,8 +80,11 @@ export const quitApp = (): Promise<void> => invoke('quit_app');
 
 /** 環境の確かめの項目（movie-editer の `shorts doctor --json` と同じ形。studio 自身が確かめるものも同じ形） */
 export interface EnvFix {
-  /** auto（shorts setup）・pick_folder・pick_file（選んで shorts setup config）・manual（手で）・brew（Homebrew で入れる）・clone（movie-editer を入れる） */
-  kind: 'auto' | 'pick_folder' | 'pick_file' | 'manual' | 'brew' | 'clone';
+  /**
+   * auto（shorts setup）・pick_folder・pick_file（選んで shorts setup config）・manual（手で）・brew（Homebrew で入れる）・
+   * clone（movie-editer を入れる）・app（studio 自身の新しい版を入れて起動し直す）
+   */
+  kind: 'auto' | 'pick_folder' | 'pick_file' | 'manual' | 'brew' | 'clone' | 'app';
   setup?: string;
   arg?: string;
   help?: string;
@@ -122,6 +125,8 @@ export const envLast = async (): Promise<EnvResult | null> => (inTauri() ? invok
  */
 export const runFix = (kind: 'brew' | 'clone' | 'setup', arg: string, extra: string[] = []): Promise<void> =>
   invoke('run_fix', { kind, arg, extra });
+/** studio 自身の新しい版（確かめたもの）を入れ、serve を止めてアプリを起動し直す（成功すると戻らない） */
+export const installAppUpdate = (): Promise<void> => invoke('app_update_install');
 /** ターミナル（terminal）・フルディスクアクセスの設定（fda）・https の URL を開く */
 export const openExternal = (target: string): Promise<void> => invoke('open_external', { target });
 

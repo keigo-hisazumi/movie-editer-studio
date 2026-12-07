@@ -11,6 +11,7 @@
 //! - 思わぬエラーの記録（`write_log`）：Mac は ~/Library/Logs/movie-editer studio.log、Windows は AppData の中
 //! - self-check（`--self-check [動画]`）：書き出したアプリで動画を再生できるかを CI で確かめる（`self_check_target`・`self_check_done`）
 
+mod appupdate;
 mod power;
 mod selfcheck;
 mod serve;
@@ -110,6 +111,11 @@ fn check_env(app: &AppHandle, quick: bool) -> Value {
     let svc = app.state::<Svc>();
     let repo = svc.config().repo;
     let mut res = setup::check(&repo, quick);
+    // studio 自身の更新：詳しい確かめのときだけ latest.json を読む（素早い確かめは前の結果）
+    let app_item = if quick { appupdate::last(app) } else { Some(appupdate::check(app)) };
+    if let (Some(it), Some(items)) = (app_item, res.get_mut("items").and_then(Value::as_array_mut)) {
+        items.push(it);
+    }
     let env = app.state::<Env>();
     {
         let mut last = env.last.lock().unwrap();
@@ -132,7 +138,7 @@ fn check_env(app: &AppHandle, quick: bool) -> Value {
     svc.set_hold(if ok { None } else { Some("準備が終わっていません（画面の「準備」で直す）".into()) });
     update_tray(app, &svc.status());
     if setup::has_update(&res) && !env.update_noticed.swap(true, Ordering::SeqCst) {
-        let _ = app.notification().builder().title("movie-editer などに更新があります").body("メニューバーの「準備・確認」から更新できます").show();
+        let _ = app.notification().builder().title("更新があります").body("メニューバーの「準備・確認」から更新できます").show();
     }
     let _ = app.emit_to("main", "studio://env", &res);
     res
@@ -176,6 +182,16 @@ async fn run_fix(app: AppHandle, kind: String, arg: String, extra: Vec<String>) 
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+/// 確かめた studio の新しい版を入れて、serve を止めてから起動し直す（処理中の依頼の確かめは画面の側）
+#[tauri::command]
+async fn app_update_install(app: AppHandle) -> Result<(), String> {
+    appupdate::install(&app).await?;
+    app.state::<Quitting>().0.store(true, Ordering::SeqCst);
+    let svc = Arc::clone(app.state::<Svc>().inner());
+    tauri::async_runtime::spawn_blocking(move || svc.shutdown()).await.map_err(|e| e.to_string())?;
+    app.restart();
 }
 
 #[tauri::command]
@@ -369,7 +385,7 @@ fn update_tray(app: &AppHandle, s: &Status) {
             None
         };
     }
-    let _ = t.update.set_text(if update { "movie-editer などに更新があります…" } else { "更新：最新です（または確かめていません）" });
+    let _ = t.update.set_text(if update { "更新があります…" } else { "更新：最新です（または確かめていません）" });
     let _ = t.update.set_enabled(update);
     let _ = t.serve.set_text(serve.clone());
     let _ = t.watch.set_text(watch.clone());
@@ -519,11 +535,13 @@ pub fn run() {
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_autostart::init(MacosLauncher::LaunchAgent, Some(vec!["--hidden"])))
         .manage(check)
         .manage(KeepAwake::default())
         .manage(Quitting(AtomicBool::new(false)))
         .manage(Env::default())
+        .manage(appupdate::AppUpdate::default())
         .setup(move |app| {
             let h = app.handle().clone();
             let cfg_path = h.path().app_config_dir().unwrap_or_else(|_| std::env::temp_dir()).join("service.json");
@@ -596,6 +614,7 @@ pub fn run() {
             env_check,
             env_last,
             run_fix,
+            app_update_install,
             open_external,
             self_check_target,
             self_check_done
