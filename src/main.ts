@@ -6,7 +6,8 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
 import './style.css';
 import { Editor } from './editor/editor';
 import { Api, ApiError, type Peaks } from './lib/api';
-import { inTauri, selfCheckTarget, stopServe, writeLog } from './lib/native';
+import { listen } from '@tauri-apps/api/event';
+import { hideWindow, inTauri, quitApp, selfCheckTarget, writeLog } from './lib/native';
 import { loadSettings } from './lib/settings';
 import { runSelfCheck } from './selfcheck';
 import { domDialogs } from './ui/dialogs';
@@ -94,6 +95,12 @@ class App {
     await this.home.reload();
   }
 
+  /** 一覧の画面にする（閉じた画面を次に開いたとき一覧から始まるように） */
+  showHome(): void {
+    this.setTitle(APP);
+    this.home.el.hidden = false;
+  }
+
   closeEditor(): void {
     this.editor?.destroy();
     this.editor = null;
@@ -111,17 +118,20 @@ async function main(): Promise<void> {
   window.addEventListener('unhandledrejection', (e) => void report('エラーが起きました', e.reason));
   const app = new App(root);
   if (inTauri()) {
-    // 閉じる前に、保存していない変更を聞く。アプリが起動した serve は Rust 側が閉じるときに止める
+    // 閉じるボタン：保存していない変更を聞いてから、一覧に戻して画面を隠す（アプリはメニューバーに残り、serve も動かし続ける）
     const win = getCurrentWindow();
-    let closing = false;
     void win.onCloseRequested(async (e) => {
-      if (closing) return;
       e.preventDefault();
       if (!(await app.confirmLeave())) return;
-      closing = true;
       app.closeEditor();
-      await stopServe().catch(() => undefined);
-      await win.destroy();
+      app.showHome();
+      await hideWindow();
+    });
+    // ⌘Q・メニューバーの「終了」：保存していない変更を聞いてから、アプリに終わってもらう（依頼の処理中ならアプリが聞く）
+    void listen('studio://quit-requested', async () => {
+      if (!(await app.confirmLeave())) return;
+      app.closeEditor();
+      await quitApp();
     });
   }
   await app.home.reload();

@@ -1,23 +1,35 @@
 //! movie-editer-studio のアプリ側（Rust）。画面（src/）から頼まれること：
 //!
 //! - serve への HTTP（`http_request`・バイナリは `http_bytes`）：serve は CORS のヘッダーを返さないので、画面の fetch でなくここから呼ぶ
-//! - serve の起動と停止（`start_serve`・`serve_running`・`serve_log`・`stop_serve`）：movie-editer のフォルダの
-//!   `.venv` の python で `-m shorts serve` を起動する。アプリを閉じるときに止める（ターミナルで起動した serve は止めない）
+//! - 常駐（service.rs・tray）：メニューバーに常駐し、movie-editer のフォルダの `.venv` の python で `-m shorts serve --watch` を
+//!   動かし続ける（`set_service`・`service_status`・`restart_serve`・`serve_log`）。画面を閉じても serve は止めず、
+//!   止めるのはメニューバーの「終了」か ⌘Q（`quit_app`）。ログイン時に画面を出さずに起動する（`--hidden`、tauri-plugin-autostart）。
+//!   常駐している間は Mac をスリープさせない（power.rs）。依頼が終わったら通知を出す
 //! - 思わぬエラーの記録（`write_log`）：Mac は ~/Library/Logs/movie-editer studio.log、Windows は AppData の中
 //! - self-check（`--self-check [動画]`）：書き出したアプリで動画を再生できるかを CI で確かめる（`self_check_target`・`self_check_done`）
 
+mod power;
 mod selfcheck;
 mod serve;
+mod service;
 
 use std::io::Write;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use std::time::Duration;
 
 use serde::Serialize;
-use tauri::{AppHandle, Manager, RunEvent, State};
+use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem};
+use tauri::tray::{TrayIcon, TrayIconBuilder};
+use tauri::{AppHandle, Emitter, Manager, RunEvent, State, Wry};
+use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
+use tauri_plugin_dialog::{DialogExt, MessageDialogButtons};
+use tauri_plugin_notification::NotificationExt;
 
+use power::KeepAwake;
 use selfcheck::SelfCheck;
-use serve::ServeProcess;
+use service::{Service, ServiceConfig, Status};
 
 pub const APP_NAME: &str = "movie-editer studio";
 
@@ -69,24 +81,248 @@ fn error_text(status: u16, body: &[u8]) -> String {
         .unwrap_or_else(|| format!("HTTP {status}"))
 }
 
+type Svc = Arc<Service>;
+
+/// movie-editer のフォルダとポートを決める（保存して、serve を起動し直す）。repo が空なら serve を起動しない
 #[tauri::command]
-fn start_serve(state: State<'_, ServeProcess>, repo: String, port: u16) -> Result<(), String> {
-    state.start(&serve::expand_home(&repo), port)
+fn set_service(svc: State<'_, Svc>, repo: String, port: u16) -> Result<ServiceConfig, String> {
+    svc.update_config(|c| {
+        c.repo = repo;
+        c.port = port;
+    })
 }
 
 #[tauri::command]
-fn serve_running(state: State<'_, ServeProcess>) -> bool {
-    state.running()
+fn service_config(svc: State<'_, Svc>) -> ServiceConfig {
+    svc.config()
 }
 
 #[tauri::command]
-fn serve_log(state: State<'_, ServeProcess>) -> String {
-    state.log()
+fn service_status(svc: State<'_, Svc>) -> Status {
+    svc.status()
 }
 
 #[tauri::command]
-fn stop_serve(state: State<'_, ServeProcess>) {
-    state.stop();
+fn restart_serve(svc: State<'_, Svc>) {
+    svc.restart();
+}
+
+#[tauri::command]
+fn serve_log(svc: State<'_, Svc>) -> String {
+    svc.proc.log()
+}
+
+/// 画面を隠す（serve は動かし続ける）
+#[tauri::command]
+fn hide_window(app: AppHandle) {
+    hide_main(&app);
+}
+
+/// アプリを終わらせる（依頼が処理中なら聞く）。画面の「保存していない変更」は画面の側で先に聞く
+#[tauri::command]
+fn quit_app(app: AppHandle) {
+    std::thread::spawn(move || confirm_quit(&app));
+}
+
+/// 終わらせてよいか聞き（依頼の処理中だけ）、よければ serve を止めて終わる
+fn confirm_quit(app: &AppHandle) {
+    let svc = app.state::<Svc>();
+    if svc.status().busy() {
+        let ok = app
+            .dialog()
+            .message("処理中・待ちの依頼があります。終了すると止まります（serve が止まるため）。終了しますか？")
+            .title(APP_NAME)
+            .buttons(MessageDialogButtons::OkCancelCustom("終了する".into(), "やめる".into()))
+            .blocking_show();
+        if !ok {
+            return;
+        }
+    }
+    app.state::<Quitting>().0.store(true, Ordering::SeqCst);
+    svc.shutdown();
+    app.exit(0);
+}
+
+/// ⌘Q・メニューバーの「終了」から。画面が出ていれば、保存していない変更を画面に聞いてもらう
+fn request_quit(app: &AppHandle) {
+    let visible = app.get_webview_window("main").and_then(|w| w.is_visible().ok()).unwrap_or(false);
+    if visible && app.emit_to("main", "studio://quit-requested", ()).is_ok() {
+        return;
+    }
+    let app = app.clone();
+    std::thread::spawn(move || confirm_quit(&app));
+}
+
+struct Quitting(AtomicBool);
+
+fn show_main(app: &AppHandle) {
+    #[cfg(target_os = "macos")]
+    let _ = app.set_activation_policy(tauri::ActivationPolicy::Regular);
+    if let Some(w) = app.get_webview_window("main") {
+        let _ = w.show();
+        let _ = w.unminimize();
+        let _ = w.set_focus();
+    }
+}
+
+fn hide_main(app: &AppHandle) {
+    if let Some(w) = app.get_webview_window("main") {
+        let _ = w.hide();
+    }
+    // 画面を閉じている間は Dock にアイコンを出さない（メニューバーだけ）
+    #[cfg(target_os = "macos")]
+    let _ = app.set_activation_policy(tauri::ActivationPolicy::Accessory);
+}
+
+/// serve の出力を書くファイル（Mac は ~/Library/Logs/movie-editer studio/serve.log）
+fn serve_log_path(app: &AppHandle) -> PathBuf {
+    if cfg!(target_os = "macos") {
+        if let Some(home) = std::env::var_os("HOME") {
+            return PathBuf::from(home).join("Library").join("Logs").join(APP_NAME).join("serve.log");
+        }
+    }
+    app.path().app_local_data_dir().unwrap_or_else(|_| std::env::temp_dir()).join("serve.log")
+}
+
+/// メニューバーのメニューの項目（状態に合わせて文字を変える）
+struct Tray {
+    icon: TrayIcon<Wry>,
+    serve: MenuItem<Wry>,
+    watch: MenuItem<Wry>,
+    job: MenuItem<Wry>,
+    autostart: CheckMenuItem<Wry>,
+    awake: CheckMenuItem<Wry>,
+}
+
+/// 状態からメニューバーの文（serve の行・ビューアの依頼の行・処理中の行・アイコンの横の短い文）
+fn tray_texts(s: &Status) -> (String, String, String, Option<String>) {
+    let serve = match s.mode.as_str() {
+        "running" => "serve：動いています".to_string(),
+        "external" => "serve：動いています（ほかで起動したもの）".to_string(),
+        "starting" => "serve：起動しています…".to_string(),
+        "stopped" => "serve：止まっています（エラー）".to_string(),
+        _ => "serve：movie-editer のフォルダが未設定".to_string(),
+    };
+    let api = s.api.as_ref();
+    let w = api.and_then(|a| a.get("watch"));
+    let watch = match w {
+        Some(w) if w.get("enabled").and_then(|x| x.as_bool()) == Some(true) => {
+            let reason = w.get("reason").and_then(|x| x.as_str()).unwrap_or("");
+            if !reason.is_empty() {
+                format!("ビューアの依頼：受け付け中（{}）", reason.chars().take(40).collect::<String>())
+            } else if w.get("connected").and_then(|x| x.as_bool()) == Some(true) {
+                "ビューアの依頼：受け付け中".to_string()
+            } else {
+                "ビューアの依頼：つないでいます…".to_string()
+            }
+        }
+        Some(w) => format!(
+            "ビューアの依頼：無効（{}）",
+            w.get("reason").and_then(|x| x.as_str()).unwrap_or("").chars().take(40).collect::<String>()
+        ),
+        None => "ビューアの依頼：—".to_string(),
+    };
+    let jobs = api.and_then(|a| a.get("jobs"));
+    let running = jobs.and_then(|j| j.get("running")).filter(|r| !r.is_null());
+    let queued = jobs.and_then(|j| j.get("queued")).and_then(|q| q.as_u64()).unwrap_or(0);
+    let job = match running {
+        Some(r) => {
+            let (title, _) = service::job_message(&serde_json::json!({"video": r.get("video"), "action": r.get("action"), "topics": r.get("topics")}));
+            let what = title.trim_end_matches("ができました");
+            let step = r.get("step").and_then(|x| x.as_str()).unwrap_or("");
+            format!("処理中：{what} {step}{}", if queued > 0 { format!("（ほかに {queued} 件）") } else { String::new() })
+        }
+        None if queued > 0 => format!("待っている依頼：{queued} 件"),
+        None => "処理中の依頼はありません".to_string(),
+    };
+    let title = if s.mode == "stopped" {
+        Some("停止".to_string())
+    } else if s.outdated() {
+        Some("要再起動".to_string())
+    } else if running.is_some() {
+        Some("処理中".to_string())
+    } else {
+        None
+    };
+    (serve, watch, job, title)
+}
+
+fn update_tray(app: &AppHandle, s: &Status) {
+    let Some(t) = app.try_state::<Tray>() else { return };
+    let (serve, watch, job, title) = tray_texts(s);
+    let _ = t.serve.set_text(serve.clone());
+    let _ = t.watch.set_text(watch.clone());
+    let _ = t.job.set_text(job);
+    let _ = t.icon.set_tooltip(Some(format!("{APP_NAME}\n{serve}\n{watch}")));
+    let _ = t.icon.set_title(title);
+}
+
+fn build_tray(app: &AppHandle) -> tauri::Result<Tray> {
+    let serve = MenuItem::with_id(app, "st-serve", "serve：—", false, None::<&str>)?;
+    let watch = MenuItem::with_id(app, "st-watch", "ビューアの依頼：—", false, None::<&str>)?;
+    let job = MenuItem::with_id(app, "st-job", "処理中の依頼はありません", false, None::<&str>)?;
+    let open = MenuItem::with_id(app, "open", "画面を開く", true, None::<&str>)?;
+    let restart = MenuItem::with_id(app, "restart", "serve を再起動", true, None::<&str>)?;
+    let log = MenuItem::with_id(app, "log", "serve の記録を開く", true, None::<&str>)?;
+    let on_login = app.autolaunch().is_enabled().unwrap_or(false);
+    let autostart = CheckMenuItem::with_id(app, "autostart", "ログイン時に起動する", true, on_login, None::<&str>)?;
+    let keep = app.state::<Svc>().config().prevent_sleep;
+    let awake = CheckMenuItem::with_id(app, "awake", "Mac をスリープさせない（画面は消える）", true, keep, None::<&str>)?;
+    let quit = MenuItem::with_id(app, "quit", "終了", true, None::<&str>)?;
+    let sep = || PredefinedMenuItem::separator(app);
+    let menu = Menu::with_items(app, &[&serve, &watch, &job, &sep()?, &open, &restart, &log, &sep()?, &autostart, &awake, &sep()?, &quit])?;
+    let mut b = TrayIconBuilder::with_id("main").menu(&menu).tooltip(APP_NAME).show_menu_on_left_click(true);
+    if let Some(icon) = app.default_window_icon() {
+        b = b.icon(icon.clone());
+    }
+    let icon = b
+        .on_menu_event(|app, e| match e.id.as_ref() {
+            "open" => show_main(app),
+            "restart" => {
+                let app = app.clone();
+                std::thread::spawn(move || {
+                    let svc = app.state::<Svc>();
+                    if svc.status().busy()
+                        && !app
+                            .dialog()
+                            .message("処理中・待ちの依頼があります。serve を再起動すると止まります。再起動しますか？")
+                            .title(APP_NAME)
+                            .buttons(MessageDialogButtons::OkCancelCustom("再起動する".into(), "やめる".into()))
+                            .blocking_show()
+                    {
+                        return;
+                    }
+                    svc.restart();
+                });
+            }
+            "log" => {
+                let p = serve_log_path(app);
+                if cfg!(target_os = "macos") {
+                    let _ = std::process::Command::new("open").arg("-a").arg("Console").arg(&p).spawn();
+                }
+            }
+            "autostart" => {
+                let al = app.autolaunch();
+                let on = al.is_enabled().unwrap_or(false);
+                let _ = if on { al.disable() } else { al.enable() };
+                if let Some(t) = app.try_state::<Tray>() {
+                    let _ = t.autostart.set_checked(al.is_enabled().unwrap_or(!on));
+                }
+            }
+            "awake" => {
+                let svc = app.state::<Svc>();
+                if let Ok(c) = svc.update_config(|c| c.prevent_sleep = !c.prevent_sleep) {
+                    app.state::<KeepAwake>().set(c.prevent_sleep);
+                    if let Some(t) = app.try_state::<Tray>() {
+                        let _ = t.awake.set_checked(c.prevent_sleep);
+                    }
+                }
+            }
+            "quit" => request_quit(app),
+            _ => {}
+        })
+        .build(app)?;
+    Ok(Tray { icon, serve, watch, job, autostart, awake })
 }
 
 /// 思わぬエラーを書く記録の場所
@@ -154,28 +390,87 @@ fn self_check_done(app: AppHandle, text: String, ok: bool) {
 pub fn run() {
     let args: Vec<String> = std::env::args().collect();
     let check = selfcheck::from_args(&args);
+    let hidden = args.iter().any(|a| a == "--hidden");
+    let resident = check.is_none(); // self-check のときは常駐しない
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
-        .manage(ServeProcess::default())
+        .plugin(tauri_plugin_notification::init())
+        .plugin(tauri_plugin_autostart::init(MacosLauncher::LaunchAgent, Some(vec!["--hidden"])))
         .manage(check)
+        .manage(KeepAwake::default())
+        .manage(Quitting(AtomicBool::new(false)))
+        .setup(move |app| {
+            let h = app.handle().clone();
+            let cfg_path = h.path().app_config_dir().unwrap_or_else(|_| std::env::temp_dir()).join("service.json");
+            let svc = Service::new(cfg_path, serve_log_path(&h));
+            app.manage(Arc::clone(&svc));
+            if !resident {
+                show_main(&h);
+                return Ok(());
+            }
+            // 初めて起動したら「ログイン時に起動する」をオンにする（Mac だけ。あとはメニューで切り替える）
+            if cfg!(target_os = "macos") && !svc.config().autostart_initialized {
+                let _ = h.autolaunch().enable();
+                let _ = svc.update_config(|c| c.autostart_initialized = true);
+            }
+            h.state::<KeepAwake>().set(svc.config().prevent_sleep);
+            match build_tray(&h) {
+                Ok(t) => {
+                    app.manage(t);
+                }
+                Err(e) => eprintln!("メニューバーに出せません：{e}"),
+            }
+            let h2 = h.clone();
+            svc.on_status(move |s| {
+                update_tray(&h2, s);
+                let _ = h2.emit_to("main", "studio://status", s);
+            });
+            let h3 = h.clone();
+            svc.on_job(move |job| {
+                let (title, body) = service::job_message(job);
+                let _ = h3.notification().builder().title(title).body(body).show();
+            });
+            svc.spawn();
+            if !hidden {
+                show_main(&h);
+            } else {
+                hide_main(&h);
+            }
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             http_request,
             http_bytes,
-            start_serve,
-            serve_running,
+            set_service,
+            service_config,
+            service_status,
+            restart_serve,
             serve_log,
-            stop_serve,
+            hide_window,
+            quit_app,
             write_log,
             self_check_target,
             self_check_done
         ])
         .build(tauri::generate_context!())
         .expect("アプリを起動できません");
-    app.run(|app, event| {
-        if let RunEvent::Exit = event {
-            // アプリが起動した serve を止める
-            app.state::<ServeProcess>().stop();
+    app.run(|app, event| match event {
+        // ⌘Q など：画面に保存していない変更を聞いてから終わる（app.exit からのときは code がある）
+        RunEvent::ExitRequested { code: None, api, .. } if !app.state::<Quitting>().0.load(Ordering::SeqCst) => {
+            api.prevent_exit();
+            request_quit(app);
         }
+        // 最後の画面を閉じても終わらない（画面は隠すだけ。閉じる前の確かめは画面の側）
+        RunEvent::Exit => {
+            if let Some(svc) = app.try_state::<Svc>() {
+                svc.shutdown();
+            }
+            app.state::<KeepAwake>().set(false);
+        }
+        // すでに常駐しているときに、アプリケーションの一覧・Dock から開いた
+        #[cfg(target_os = "macos")]
+        RunEvent::Reopen { .. } => show_main(app),
+        _ => {}
     });
 }
 
