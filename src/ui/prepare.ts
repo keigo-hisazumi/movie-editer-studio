@@ -2,7 +2,8 @@
  * 「準備」の画面：起動時の確かめ（アプリの env_check。Homebrew・git・Python・movie-editer と `shorts doctor --json`）の項目を並べ、
  * 項目ごとのボタンで直す。
  * - brew：「入れる」（Homebrew で入れる）・clone：「入れる」（movie-editer を ~/Developer に clone して設定に書く）
- * - auto：「直す」（`shorts setup <項目>`）・pick_folder / pick_file：「選ぶ」（選んだものを `shorts setup config` に渡す）
+ * - auto：「直す」（`shorts setup <項目>`）・pick_folder / pick_file：「選ぶ」（選んだものを `shorts setup config` に渡す。
+ *   設定できていても「変える」で選び直せる。出力フォルダは前の中身を新しい所に写してから変える（前のものは消さない））
  * - manual：「やり方」（手順・コマンドのコピー・ターミナルやシステム設定・リンクを開く）
  * - app：「更新する」（studio 自身の新しい版を入れて起動し直す。Releases の latest.json を 1 日 1 回確かめる）
  * 必須がすべて OK になると「一覧へ」で一覧に進める。メニューバーの「準備・確認…」からいつでも開ける。
@@ -22,7 +23,9 @@ const MARK: Record<EnvItem['status'], string> = { ok: '✓', missing: '✗', war
 
 /** 直すボタンの文（直せないものは null） */
 export function fixLabel(i: EnvItem): string | null {
-  if (i.status === 'ok' || i.status === 'skip' || !i.fix) return null;
+  if (i.status === 'skip' || !i.fix) return null;
+  // 設定できているフォルダ・ファイルも選び直せる（出力フォルダは中身を新しい所に写してから変える）
+  if (i.status === 'ok') return i.fix.kind === 'pick_folder' || i.fix.kind === 'pick_file' ? '変える' : null;
   switch (i.fix.kind) {
     case 'brew':
       return '入れる';
@@ -126,8 +129,8 @@ export class Prepare {
     (this.el.querySelector('.fixall') as HTMLButtonElement).hidden = autoFixOrder(r.items).length === 0;
     const groups: [string, EnvItem[]][] = [
       ['必須', r.items.filter((i) => i.required)],
-      ['任意', r.items.filter((i) => !i.required && i.id !== 'update')],
-      ['更新', r.items.filter((i) => i.id === 'update')],
+      ['任意', r.items.filter((i) => !i.required && i.id !== 'update' && i.id !== 'app-update')],
+      ['更新', r.items.filter((i) => i.id === 'update' || i.id === 'app-update')],
     ];
     const html: string[] = [];
     for (const [name, items] of groups) {
@@ -206,6 +209,17 @@ export class Prepare {
     if (f.kind === 'pick_folder' || f.kind === 'pick_file') {
       const d = await openDialog({ directory: f.kind === 'pick_folder', title: i.title });
       if (typeof d !== 'string') return false;
+      if (f.arg === '--output-root' && i.status === 'ok') {
+        const st = await serviceStatus().catch(() => null);
+        const busy = !!st?.api?.jobs?.running || (st?.api?.jobs?.queued ?? 0) > 0;
+        const msg =
+          `出力フォルダを ${d} に変えます。\n\n` +
+          'いまの出力フォルダの中身を新しい所に写してから変えます（前のものは消しません。量が多いと数分かかります）。' +
+          'Premiere のプロジェクトは前の場所の声のファイルなどを指したままなので、前のフォルダは確かめるまで残してください。' +
+          (busy ? '\n\n処理中・待ちの依頼は、serve を起動し直すので止まります。' : '') +
+          '\n\n変えますか？';
+        if (!window.confirm(msg)) return false;
+      }
       pick = d;
     }
     this.setBusy(true);
