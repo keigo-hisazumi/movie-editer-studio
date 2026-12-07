@@ -41,6 +41,8 @@ updates:
     ignore:
       # movie-editer-schema は movie-editer と同じコミットに手で合わせる
       - dependency-name: "movie-editer-schema"
+      # movie-editer-viewer（ホームの画面）はビューアを直したときに手で合わせる
+      - dependency-name: "movie-editer-viewer"
     groups:
       tauri:
         patterns:
