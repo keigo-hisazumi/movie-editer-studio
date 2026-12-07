@@ -32,8 +32,12 @@ export function envNotice(r: EnvResult | null): string | null {
 
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
 
-/** 常駐に movie-editer のフォルダを伝え（この PC の serve のとき）、serve につながるまで待つ。つながらなければその理由 */
-export async function ensureServe(api: Api, repo: string): Promise<string | null> {
+/**
+ * 常駐に movie-editer のフォルダを伝え（この PC の serve のとき）、serve につながるまで待つ。つながらなければその理由。
+ * 起動時の確かめ（新しい Mac の初めての起動では 1 分ほどかかる）の間は待ち時間に数えない（全体で 3 分まで）。
+ * 待っている間の様子は onWait に渡す
+ */
+export async function ensureServe(api: Api, repo: string, onWait?: (msg: string) => void): Promise<string | null> {
   const port = localPort(api.base);
   if (inTauri() && port !== null) await setService(repo, port).catch(() => undefined);
   if (await api.alive()) return null;
@@ -41,17 +45,28 @@ export async function ensureServe(api: Api, repo: string): Promise<string | null
     const hint = 'Mac で .venv/bin/python -m shorts serve を起動するか、movie-editer のフォルダを設定してください';
     return `${api.base} につながりません。${hint}`;
   }
-  for (let n = 0; n < 120; n++) {
-    // 最大 30 秒待つ（アプリの常駐が 2 秒ごとに起動を確かめる）
+  let starting = 0;
+  let last: Awaited<ReturnType<typeof serviceStatus>> = null;
+  for (let n = 0; n < 720; n++) {
     if (await api.alive()) return null;
     const st = await serviceStatus().catch(() => null);
+    last = st;
     if (st?.mode === 'stopped') return `serve が起動しませんでした：${st.message}`;
     if (st?.mode === 'waiting') return st.message;
-    if (st?.mode === 'setup' && !st.message.includes('確認をしています')) return `${st.message}。メニューバーの「準備・確認…」から直せます`;
+    const checking = st?.mode === 'setup' && st.message.includes('確認をしています');
+    if (st?.mode === 'setup' && !checking) return `${st.message}。メニューバーの「準備・確認…」から直せます`;
+    if (checking) {
+      onWait?.('起動時の確認をしています（新しい Mac の初めての起動は 1 分ほどかかります）…');
+    } else {
+      // serve の起動（初めては Python の読み込みに時間がかかる）は最大 60 秒待つ。アプリの常駐が 2 秒ごとに確かめる
+      onWait?.('serve を起動しています…');
+      if (++starting >= 240) break;
+    }
     await sleep(250);
   }
   const log = await serveLog().catch(() => '');
-  return `serve が起動しませんでした：${log.slice(-600) || '（出力なし）'}`;
+  const why = log.slice(-600) || (last?.message ? `${last.message}（${last.mode}）` : '（出力なし）');
+  return `serve が起動しませんでした：${why}`;
 }
 
 /** 常駐の様子の 1 行（HTML） */
@@ -193,7 +208,7 @@ export class Home {
     saveSettings({ serveUrl: url, repo });
     this.host.api = new Api(url);
     this.setStatus('つないでいます…');
-    const err = await ensureServe(this.host.api, repo);
+    const err = await ensureServe(this.host.api, repo, (m) => this.setStatus(esc(m)));
     if (err) {
       this.setStatus(esc(err), true);
       this.conn.open = true;
