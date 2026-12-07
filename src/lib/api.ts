@@ -4,7 +4,10 @@
  * serve は Mac で動かす（`.venv/bin/python -m shorts serve`）。Windows など別の PC からは、Mac で `serve --lan` にして
  * その URL（例 http://<名前>.local:8765）を設定する。
  */
-import type { EditDoc } from 'movie-editer-schema';
+import type { EditDoc, JobItem, SourceItem, TopicItem } from 'movie-editer-schema';
+
+export type { JobItem, SourceItem, TopicItem };
+export type JobAction = 'topics' | 'cut' | 'learn' | 'short';
 import { httpBytes, httpRequest, type HttpResponse } from './native';
 
 export const TIMEOUT_MS = 15_000;
@@ -174,10 +177,36 @@ export class Api {
 
   /**
    * いまの edit.json から、BGM・効果音・画像・画面の文字を付けたショートを作り、Premiere のプロジェクトの依頼を出す。
-   * 効果音・画像がまだ決まっていなければ serve が Claude Code に決めてもらうので、数分かかる
+   * 効果音・画像がまだ決まっていなければ serve が Claude Code に決めてもらう（数分かかる）。新しい serve はそのとき
+   * 依頼の列に入れて `{job}` を返す（終わるまで `jobs` で見る）。前の serve は作り終えるまで待って結果を返す
    */
-  short(name: string, topic: number): Promise<ShortResult> {
-    return this.call(`/api/v/${part(name)}/t/${topic}/short`, 'POST', {}, 30 * 60_000);
+  short(name: string, topic: number): Promise<ShortResult | { job: JobItem }> {
+    return this.call(`/api/v/${part(name)}/t/${topic}/short`, 'POST', { async: true }, 30 * 60_000);
+  }
+
+  /** 元動画の一覧と状態（serve の API 2 から。前の serve は 404） */
+  sources(): Promise<SourceItem[]> {
+    return this.call('/api/sources');
+  }
+
+  /** 動画のトピックの一覧と topic_XX/ の状態 */
+  topics(name: string): Promise<TopicItem[]> {
+    return this.call(`/api/v/${part(name)}/topics`);
+  }
+
+  /** 依頼の一覧（新しい順）。video（元動画の相対パスか動画名）で絞る */
+  jobs(video?: string): Promise<JobItem[]> {
+    return this.call(video ? `/api/jobs?video=${part(video)}` : '/api/jobs');
+  }
+
+  /** 依頼を出す（同じ依頼が待ち・処理中ならそれが返る） */
+  submitJob(action: JobAction, video: string, topics?: number[]): Promise<JobItem> {
+    return this.call('/api/jobs', 'POST', topics ? { action, video, topics } : { action, video });
+  }
+
+  /** 待ちの依頼を取り消す（処理中は ApiError 409） */
+  cancelJob(id: string): Promise<JobItem> {
+    return this.call(`/api/jobs/${part(id)}`, 'DELETE');
   }
 
   /** 音声などのバイナリを読む（読めなければ ApiError） */

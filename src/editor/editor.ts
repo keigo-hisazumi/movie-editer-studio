@@ -11,7 +11,7 @@
  * （字幕の文字を入力している間は動かさない）
  */
 import type { EditDoc } from 'movie-editer-schema';
-import { Api, ApiError, type Peaks, type PremiereJob, type TopicData } from '../lib/api';
+import { Api, ApiError, type JobItem, type Peaks, type PremiereJob, type ShortResult, type TopicData } from '../lib/api';
 import { clock, frames, timecode } from '../lib/fmt';
 import * as tl from '../lib/timeline';
 import type { Caption, Edge, Keep } from '../lib/timeline';
@@ -43,6 +43,8 @@ export interface EditorOptions {
   /** 書き出しの後、Premiere のプロジェクトができるのを待つ長さ（ミリ秒）と、見に行く間隔 */
   premiereWaitMs?: number;
   premierePollMs?: number;
+  /** ショートの依頼（serve の依頼の列）を見に行く間隔（ミリ秒） */
+  jobPollMs?: number;
 }
 
 const PREMIERE_WAIT_MS = 60_000;
@@ -904,9 +906,19 @@ export class Editor {
     const label = this.ui.short.textContent;
     this.ui.short.disabled = true;
     this.ui.short.textContent = 'ショートを作成中…（効果音・画像を決めるときは数分）';
-    let out;
+    let out: ShortResult;
     try {
-      out = await this.api.short(this.name, this.topic);
+      const r = await this.api.short(this.name, this.topic);
+      if ('job' in r) {
+        // 効果音・画像を Claude Code に決めてもらっている（serve の依頼の列）。終わるまで待つ
+        const done = await this.waitJob(r.job);
+        if (done.status !== 'done') {
+          await this.dialogs.warn('ショートを作れませんでした', done.error || '依頼が終わりませんでした（ホームの依頼の欄で進み具合が見られます）');
+          return false;
+        }
+        const t = await this.api.topic(this.name, this.topic);
+        out = { revision: t.edit.revision, duration: 0, files: [], dir: '', decided: done.log || '決めました', premiere: t.premiere ?? null };
+      } else out = r;
     } catch (e) {
       if (!(e instanceof ApiError)) throw e;
       let msg = e.message;
@@ -921,7 +933,7 @@ export class Editor {
     const files = (out.files ?? []).map((f) => `・${f}`).join('\n');
     const where = `場所：${out.dir ?? ''}`;
     const head =
-      `版 ${out.revision} から ${out.duration.toFixed(1)} 秒のショートを作りました。` +
+      `版 ${out.revision} から${out.duration ? ` ${out.duration.toFixed(1)} 秒の` : ''}ショートを作りました。` +
       (out.decided ? '\n効果音・画像は Claude Code が決めました（cuts.yaml）。' : '');
     if (!out.premiere) {
       await this.dialogs.info('ショートを作りました', `${head}\n${files}\n\n${where}`);
@@ -941,6 +953,23 @@ export class Editor {
       );
     }
     return true;
+  }
+
+  /** serve の依頼（効果音・画像を決めてショートを作る）が終わるのを待つ（3 秒ごとに見る。最大 60 分） */
+  private async waitJob(first: JobItem): Promise<JobItem> {
+    const every = this.opts.jobPollMs ?? 3000;
+    let job = first;
+    for (let t = 0; t < 60 * 60_000 && (job.status === 'queued' || job.status === 'running'); t += every) {
+      this.ui.short.textContent =
+        job.status === 'queued' ? 'ショート：ほかの依頼が終わるのを待っています…' : `ショート：${job.step || '作成中'}…（効果音・画像を決めるので数分）`;
+      await new Promise((r) => setTimeout(r, every));
+      try {
+        job = (await this.api.jobs(job.video)).find((j) => j.id === first.id) ?? job;
+      } catch (e) {
+        if (!(e instanceof ApiError)) throw e;
+      }
+    }
+    return job;
   }
 
   /** Premiere のパネルがプロジェクトを作り終えるのを待つ（終わらなければ、最後に見た依頼を返す） */

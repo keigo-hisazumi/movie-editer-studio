@@ -16,7 +16,10 @@ movie-editer の AI が作ったカットと字幕を、Filmora を使わずに�
   - 起動の少し後と 1 日 1 回、裏で詳しく確かめ（Firestore・`git fetch`）、movie-editer などに更新があればメニューバーと通知で知らせる。「準備」の「更新する」で `shorts setup update` して serve を起動し直す
   - メニューバーの「準備・確認…」からいつでも開ける
   - 終わらせるのはメニューの「終了」か ⌘Q（依頼の処理中なら聞く）。ターミナルで起動した serve がすでに動いていれば、それを使う
-- movie-editer の `shorts serve` につなぎ、動画ごとのトピックの一覧から開く
+- **ホームで元動画・トピック・依頼を見て、頼む**（movie-editer の serve の API 2 から。前の serve ではカットのあるトピックの一覧だけ）
+  - 元動画の一覧（文字起こし・トピック・カット・学習・ショートの数）。トピックが無ければ「トピックを作る」
+  - 動画のトピックの一覧（開始・タイトル・出来事・カット・直した版・ショート・学習）。チェックして「カットを作る」「学習させる」、カットのあるものは「開く」で編集画面へ
+  - 依頼の欄：処理中の手順・経過・Claude Code の報告・エラー、待ちの依頼の取り消し。ビューアから出した依頼も出る（studio から出した依頼もビューアに出る）。終わったら一覧を読み直す
 - 元動画を見ながら、ショート（外した所を飛ばす）と元動画（そのまま）の 2 通りで再生する。ショートは編集ソフトと同じく区間の切れ目で止まらずにつなぐ（音はトピックの区間の音声を先に読んで切れ目ぴったりに並べて鳴らし、映像は 2 つの動画を入れ替える。音声は serve の `/audio` から。前の serve には無いので、そのときは動画の音で再生する）
 - 動画編集ソフトのようなタイムライン（目盛り・字幕・映像・音声の波形）で、区間と字幕の長さをドラッグで変える
 - 区間と字幕の分割・削除、字幕の文字の直し・分ける・つなぐ・足す
@@ -41,7 +44,7 @@ GitHub の Releases の「[最新版](https://github.com/keigo-hisazumi/movie-ed
    - Mac（movie-editer と同じ PC）：「movie-editer のフォルダ」を選ぶ。アプリが serve を起動して見張り続ける（ターミナルで起動した serve が動いていればそれを使う）。serve の出力は `~/Library/Logs/movie-editer studio/serve.log`（メニューの「serve の記録を開く」）
    - Windows など別の PC：Mac で `.venv/bin/python -m shorts serve --lan` を起動し、そのとき出る URL（例 `http://<名前>.local:8765`）を「serve の URL」に入れる
 3. トピックをダブルクリックで開いて直し、保存する（`topic_XX/edit.json` の新しい版になる。前の版は `topic_XX/edits/` に残る。ほかで保存されていたら保存せずに知らせる）
-4. 直し終わったら「ショートを作る」を押す（movie-editer の `shorts short <動画パス> <トピックID>` と同じ。Premiere を開き、movie-editer-premiere のパネルを入れておく）
+4. 直し終わったら「ショートを作る」を押す（movie-editer の `shorts short <動画パス> <トピックID>` と同じ。効果音・画像を Claude Code に決めてもらうときは serve の依頼になり、終わるのを待つ。Premiere を開き、movie-editer-premiere のパネルを入れておく）
 
 ## 動画が再生できないとき
 
@@ -121,6 +124,7 @@ src/
   lib/native.ts      Rust 側に頼むこと
   ui/home.ts         設定とトピックの一覧
   ui/prepare.ts      「準備」の画面（起動時の確かめの項目と直すボタン）
+  ui/library.ts      ホームの元動画・トピック・依頼の一覧と、依頼を出す・取り消す
 src-tauri/
   src/lib.rs         serve への HTTP・メニューバー・画面を隠す・終わる・通知・記録・self-check の入口
   src/serve.rs       serve の起動と停止・出力の記録（serve.log）
