@@ -4,12 +4,13 @@
  * - brew：「入れる」（Homebrew で入れる）・clone：「入れる」（movie-editer を ~/Developer に clone して設定に書く）
  * - auto：「直す」（`shorts setup <項目>`）・pick_folder / pick_file：「選ぶ」（選んだものを `shorts setup config` に渡す）
  * - manual：「やり方」（手順・コマンドのコピー・ターミナルやシステム設定・リンクを開く）
+ * - app：「更新する」（studio 自身の新しい版を入れて起動し直す。Releases の latest.json を 1 日 1 回確かめる）
  * 必須がすべて OK になると「一覧へ」で一覧に進める。メニューバーの「準備・確認…」からいつでも開ける。
  */
 import { open as openDialog } from '@tauri-apps/plugin-dialog';
 import { listen } from '@tauri-apps/api/event';
 import { esc } from '../lib/fmt';
-import { envCheck, openExternal, runFix, serviceStatus, type EnvItem, type EnvResult } from '../lib/native';
+import { envCheck, installAppUpdate, openExternal, runFix, serviceStatus, type EnvItem, type EnvResult } from '../lib/native';
 import { loadSettings, saveSettings } from '../lib/settings';
 
 export interface PrepareHost {
@@ -34,6 +35,8 @@ export function fixLabel(i: EnvItem): string | null {
       return '選ぶ';
     case 'manual':
       return 'やり方';
+    case 'app':
+      return '更新する';
   }
   return null;
 }
@@ -183,10 +186,21 @@ export class Prepare {
       if (row) this.toggleHelp(i, row);
       return false;
     }
-    if (f.kind === 'auto' && f.setup === 'update') {
+    if ((f.kind === 'auto' && f.setup === 'update') || f.kind === 'app') {
       const st = await serviceStatus().catch(() => null);
       const busy = !!st?.api?.jobs?.running || (st?.api?.jobs?.queued ?? 0) > 0;
       if (busy && !window.confirm('処理中・待ちの依頼があります。更新すると serve を起動し直すので止まります。更新しますか？')) return false;
+    }
+    if (f.kind === 'app') {
+      this.setBusy(true);
+      this.msg.textContent = `${i.title}：新しい版を入れています。終わるとアプリが起動し直します…`;
+      try {
+        await installAppUpdate();
+      } catch (e) {
+        this.setBusy(false);
+        this.msg.innerHTML = `<span class="warn">更新できませんでした：${esc(String(e))}</span>`;
+      }
+      return false;
     }
     let pick: string | null = null;
     if (f.kind === 'pick_folder' || f.kind === 'pick_file') {

@@ -18,6 +18,7 @@ describe('準備の画面', () => {
     expect(fixLabel(item('repo', 'missing', true, { kind: 'clone', dest: '~/Developer/movie-editer', label: '使う' }))).toBe('使う');
     expect(fixLabel(item('venv', 'missing', true, { kind: 'auto', setup: 'venv' }))).toBe('直す');
     expect(fixLabel(item('update', 'warn', false, { kind: 'auto', setup: 'update' }))).toBe('更新する');
+    expect(fixLabel(item('app-update', 'warn', false, { kind: 'app' }))).toBe('更新する');
     expect(fixLabel(item('video_dir', 'missing', true, { kind: 'pick_folder', setup: 'config', arg: '--video-dir' }))).toBe('選ぶ');
     expect(fixLabel(item('claude', 'missing', false, { kind: 'manual', help: 'x' }))).toBe('やり方');
     expect(fixLabel(item('venv', 'ok', true, { kind: 'auto', setup: 'venv' }))).toBeNull();
@@ -31,6 +32,7 @@ describe('準備の画面', () => {
       item('claude', 'missing', false, { kind: 'manual' }),
       item('python', 'missing', true, { kind: 'brew', packages: ['python@3.12'] }),
       item('video_dir', 'missing', true, { kind: 'pick_folder' }),
+      item('app-update', 'warn', false, { kind: 'app' }),
     ];
     expect(autoFixOrder(items).map((i) => i.id)).toEqual(['python', 'repo', 'venv']);
   });

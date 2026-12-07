@@ -233,10 +233,13 @@ pub fn mark_waiting(items: &mut [Value], volume: Option<String>) {
     }
 }
 
-/// 更新がある（doctor の update の項目が warn で、直し方が setup update）
+/// 更新がある（doctor の update の項目が warn で直し方が setup update か、studio 自身の更新（app-update）が warn）
 pub fn has_update(res: &Value) -> bool {
     res.get("items").and_then(Value::as_array).is_some_and(|items| {
-        items.iter().any(|i| i["id"] == "update" && i["status"] == "warn" && i["fix"]["setup"] == "update")
+        items.iter().any(|i| {
+            (i["id"] == "update" && i["status"] == "warn" && i["fix"]["setup"] == "update")
+                || (i["id"] == "app-update" && i["status"] == "warn")
+        })
     })
 }
 
@@ -432,6 +435,10 @@ mod tests {
         ]});
         assert!(has_update(&r));
         let r = json!({"items": [{"id": "update", "status": "warn", "required": false, "fix": null}]});
+        assert!(!has_update(&r));
+        let r = json!({"items": [{"id": "app-update", "status": "warn", "required": false, "fix": {"kind": "app"}}]});
+        assert!(has_update(&r));
+        let r = json!({"items": [{"id": "app-update", "status": "skip", "required": false, "fix": null}]});
         assert!(!has_update(&r));
     }
 

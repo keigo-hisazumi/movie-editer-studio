@@ -43,5 +43,13 @@
       "signingIdentity": "-",
       "minimumSystemVersion": "12.0"
     }
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEZBNzUyRTNEQTU2MzQzMjAKUldRZ1EyT2xQUzUxK2pvSG1ZMjdSaHZOREd1OW9BVWhPOXdEK2FvZlhBYlZ4aWFOK1lNYTZYeDkK",
+      "endpoints": [
+        "https://github.com/keigo-hisazumi/movie-editer-studio/releases/download/latest/latest.json"
+      ]
+    }
   }
 }

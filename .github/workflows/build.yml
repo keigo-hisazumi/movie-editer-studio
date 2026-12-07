@@ -4,6 +4,10 @@
 #   https://github.com/<owner>/<repo>/releases/download/latest/movie-editer-studio-mac.zip
 #   https://github.com/<owner>/<repo>/releases/download/latest/movie-editer-studio-windows.zip
 # 「最新版」はプレリリースにする（Release Drafter が前の版とみなさず、v0.x のリリースノートの下書きが崩れないように）
+# Mac は studio 自身の更新（tauri-plugin-updater）用に、署名した更新ファイル movie-editer-studio-mac.app.tar.gz と
+# latest.json も「最新版」に置く（アプリが 1 日 1 回 latest.json を読み、「準備」の画面の「更新する」で入れる）。
+# 更新の署名の秘密鍵は Secrets の TAURI_SIGNING_PRIVATE_KEY・TAURI_SIGNING_PRIVATE_KEY_PASSWORD（無ければ更新ファイルは作らない）。
+# 版は tauri.conf.json の「メジャー.マイナー」＋この workflow の実行番号（main にマージするたびに上がり、アプリが新しい版と分かる）。
 # （Apple・Microsoft の署名はしていない。Mac はその場の署名（ad-hoc）だけ。初回は Mac なら右クリック ▸ 開く、
 #   Windows なら「詳細情報 ▸ 実行」で開く）
 
@@ -45,13 +49,27 @@ jobs:
           cache: npm
       - name: 依存関係のインストール
         run: npm ci
+      - name: 版を決める
+        shell: bash
+        run: |
+          base=$(node -p "require('./src-tauri/tauri.conf.json').version.split('.').slice(0, 2).join('.')")
+          echo "VERSION=${base}.${GITHUB_RUN_NUMBER}" >> "$GITHUB_ENV"
       - name: Tauri で書き出す（Mac）
         if: runner.os == 'macOS'
-        run: npx tauri build --bundles app
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          # 秘密鍵があるときだけ、署名した更新ファイル（.app.tar.gz と .sig）も作る（Dependabot の PR などには Secrets が無い）
+          updater=false
+          if [ -n "$TAURI_SIGNING_PRIVATE_KEY" ]; then updater=true; fi
+          npx tauri build --bundles app --config "{\"version\": \"$VERSION\", \"bundle\": {\"createUpdaterArtifacts\": $updater}}"
       - name: Tauri で書き出す（Windows）
         if: runner.os == 'Windows'
+        shell: bash
         # WebView2 は Windows 10・11 に入っているので、インストーラーは作らず .exe 1 つにする
-        run: npx tauri build --no-bundle
+        run: |
+          npx tauri build --no-bundle --config "{\"version\": \"$VERSION\"}"
       - name: まとめる場所に置く
         shell: bash
         run: |
@@ -111,11 +129,25 @@ jobs:
           # 同じ名前のファイルを置き直す（URL は変わらない）
           gh release upload latest "$ZIP" --clobber
           short="${GITHUB_SHA:0:7}"
+          # studio 自身の更新（Mac だけ）：更新ファイルを置いてから latest.json を置き直す（順番を逆にすると、まだ無いファイルを指す）
+          app="src-tauri/target/release/bundle/macos/movie-editer studio.app.tar.gz"
+          if [ "$RUNNER_OS" = macOS ] && [ -f "$app" ] && [ -f "$app.sig" ]; then
+            cp "$app" movie-editer-studio-mac.app.tar.gz
+            gh release upload latest movie-editer-studio-mac.app.tar.gz --clobber
+            jq -n --arg v "$VERSION" --arg sig "$(cat "$app.sig")" --arg date "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+              --arg notes "main の ${short} から作った版" \
+              --arg url "https://github.com/${GH_REPO}/releases/download/latest/movie-editer-studio-mac.app.tar.gz" \
+              '{version: $v, notes: $notes, pub_date: $date, platforms: {"darwin-aarch64": {signature: $sig, url: $url}}}' > latest.json
+            cat latest.json
+            gh release upload latest latest.json --clobber
+          fi
           gh release edit latest --prerelease --title "最新版" --notes "$(cat <<NOTES
-          main の最新のコミット（[${short}](https://github.com/${GH_REPO}/commit/${GITHUB_SHA})）から自動で作ったアプリです。main にマージするたびに置き直します。
+          main の最新のコミット（[${short}](https://github.com/${GH_REPO}/commit/${GITHUB_SHA})）から自動で作ったアプリ（版 ${VERSION}）です。main にマージするたびに置き直します。
 
           - Mac：movie-editer-studio-mac.zip
           - Windows：movie-editer-studio-windows.zip
+
+          入れた後は、studio の「準備」の画面の「更新する」で新しい版に上げられます（Mac。latest.json と movie-editer-studio-mac.app.tar.gz はそのためのもの）。
 
           ダウンロードして1回展開するとアプリが出てきます（Mac の Safari では自動で展開されます）。署名していないので、初回は Mac なら右クリック ▸ 開く、Windows なら「詳細情報 ▸ 実行」で開きます。
           NOTES
