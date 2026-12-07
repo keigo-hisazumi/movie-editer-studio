@@ -22,6 +22,8 @@ describe('準備の画面', () => {
     expect(fixLabel(item('video_dir', 'missing', true, { kind: 'pick_folder', setup: 'config', arg: '--video-dir' }))).toBe('選ぶ');
     expect(fixLabel(item('claude', 'missing', false, { kind: 'manual', help: 'x' }))).toBe('やり方');
     expect(fixLabel(item('venv', 'ok', true, { kind: 'auto', setup: 'venv' }))).toBeNull();
+    expect(fixLabel(item('output', 'ok', true, { kind: 'pick_folder', setup: 'config', arg: '--output-root' }))).toBe('変える');
+    expect(fixLabel(item('firebase', 'ok', false, { kind: 'pick_file', setup: 'config', arg: '--firebase-key' }))).toBe('変える');
   });
 
   it('すべて直す順番：Homebrew → movie-editer → shorts setup（更新・選ぶ・手では除く）', () => {
