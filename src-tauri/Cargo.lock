@@ -2129,6 +2129,7 @@ name = "movie-editer-studio"
 version = "0.2.0"
 dependencies = [
  "reqwest",
+ "rustls",
  "serde",
  "serde_json",
  "tauri",

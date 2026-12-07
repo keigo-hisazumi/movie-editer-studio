@@ -261,6 +261,7 @@ impl Service {
     }
 
     fn fetch(port: u16) -> Option<Value> {
+        tls_init();
         let url = format!("http://127.0.0.1:{port}/api/status");
         tauri::async_runtime::block_on(async move {
             let client = reqwest::Client::builder().timeout(Duration::from_millis(1500)).build().ok()?;
@@ -387,8 +388,25 @@ impl Service {
     }
 }
 
+/// reqwest の Client を作る前に、rustls の暗号の実装（ring）を登録する（何度呼んでもよい）。
+/// tauri-plugin-updater が reqwest の rustls-no-provider を有効にするので、登録しないと Client を作るときに落ちる
+pub fn tls_init() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    // ring の版は耐量子の鍵交換が無いので deprecated だが、updater がもう ring を使っている（aws-lc-rs は C のビルドが要る）
+    #[allow(deprecated)]
+    ONCE.call_once(|| {
+        let _ = rustls::crypto::ring::default_provider().install_default();
+    });
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn fetch_without_serve_does_not_panic() {
+        // 何も待ち受けていないポート：落ちずに None（前は暗号の実装が無くて panic し、見張りが止まっていた）
+        assert!(super::Service::fetch(1).is_none());
+    }
+
     use super::*;
     use serde_json::json;
 
@@ -446,3 +464,4 @@ mod tests {
         assert_eq!(job_message(&err), ("x のトピックが失敗しました".to_string(), "失敗した".to_string()));
     }
 }
+
