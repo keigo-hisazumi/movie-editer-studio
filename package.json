@@ -19,6 +19,7 @@
     "ajv": "^8.17.1",
     "jsdom": "^31.0.1",
     "movie-editer-schema": "github:keigo-hisazumi/movie-editer-schema#v2.3.0",
+    "movie-editer-viewer": "github:keigo-hisazumi/movie-editer-viewer#4d06578ad371a6c01e39acb802338735d84c07fa",
     "typescript": "~7.0.2",
     "vite": "^8.4.1",
     "vitest": "^5.1.2"

@@ -4,9 +4,9 @@
  * serve は Mac で動かす（`.venv/bin/python -m shorts serve`）。Windows など別の PC からは、Mac で `serve --lan` にして
  * その URL（例 http://<名前>.local:8765）を設定する。
  */
-import type { EditDoc, JobItem, SourceItem, TopicItem } from 'movie-editer-schema';
+import type { EditDoc, JobItem, LearningDoc, SourceItem, TopicItem, VideoDoc } from 'movie-editer-schema';
 
-export type { JobItem, SourceItem, TopicItem };
+export type { JobItem, LearningDoc, SourceItem, TopicItem, VideoDoc };
 export type JobAction = 'topics' | 'cut' | 'learn' | 'short';
 import { httpBytes, httpRequest, type HttpResponse } from './native';
 
@@ -207,6 +207,21 @@ export class Api {
   /** 待ちの依頼を取り消す（処理中は ApiError 409） */
   cancelJob(id: string): Promise<JobItem> {
     return this.call(`/api/jobs/${part(id)}`, 'DELETE');
+  }
+
+  /** 出力一覧（ビューアが Firestore の videos から読むものと同じ VideoDoc。前の serve は 404） */
+  viewerVideos(): Promise<VideoDoc[]> {
+    return this.call('/api/viewer/videos', 'GET', undefined, 60_000);
+  }
+
+  /** 動画 1 本の VideoDoc（無ければ ApiError 404） */
+  viewerVideo(name: string): Promise<VideoDoc> {
+    return this.call(`/api/viewer/v/${part(name)}`, 'GET', undefined, 60_000);
+  }
+
+  /** 出力フォルダ直下の学び（cut_learning.md・short_learning.md） */
+  viewerLearning(): Promise<LearningDoc> {
+    return this.call('/api/viewer/learning');
   }
 
   /** 音声などのバイナリを読む（読めなければ ApiError） */

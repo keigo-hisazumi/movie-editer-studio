@@ -1,17 +1,18 @@
 /**
- * ホーム：設定と、元動画・トピック・依頼の一覧（library.ts。serve の API 2 から）。前の serve では、カットのあるトピックの一覧だけ。
+ * ホーム：ビューア（movie-editer-viewer）と同じ画面（pages.ts。ビューアのコードと見た目で、元動画・出力一覧・動画ごとのトピックと
+ * カット・学習・依頼）と、studio だけのもの：
  * - serve の URL（既定 http://127.0.0.1:8765。Windows など別の PC からは、Mac で `serve --lan` にしてその URL）
  * - movie-editer のフォルダ（アプリがメニューバーに常駐して serve --watch を動かし続ける。画面を閉じても止めない。
  *   ターミナルで起動した serve がすでに動いていれば、それを使う）
  * - 常駐の様子（serve・ビューアの依頼・処理中の依頼・movie-editer を新しくした後の再起動）
  */
 import { open as openDialog } from '@tauri-apps/plugin-dialog';
-import { Api, ApiError, localPort, type VideoSummary } from '../lib/api';
+import { Api, localPort } from '../lib/api';
 import { esc } from '../lib/fmt';
 import { listen } from '@tauri-apps/api/event';
 import { inTauri, restartServe, serveLog, serviceConfig, serviceStatus, setService, type EnvResult, type ServiceStatus } from '../lib/native';
 import { loadSettings, saveSettings } from '../lib/settings';
-import { Library } from './library';
+import { installViewerCss, Pages } from './pages';
 
 export interface HomeHost {
   api: Api;
@@ -98,44 +99,51 @@ export class Home {
   private readonly url: HTMLInputElement;
   private readonly repo: HTMLInputElement;
   private readonly status: HTMLElement;
-  private readonly list: HTMLElement;
   private readonly service: HTMLElement;
   private readonly conn: HTMLDetailsElement;
-  private readonly hint: HTMLElement;
-  readonly library: Library;
+  readonly pages: Pages;
 
   constructor(private readonly host: HomeHost) {
     const s = loadSettings();
+    installViewerCss();
     this.el = document.createElement('div');
-    this.el.className = 'home';
+    this.el.className = 'home vw';
     this.el.innerHTML = `
-      <details class="conn"><summary>接続の設定</summary>
-      <form class="settings">
-        <label>serve の URL</label>
-        <div class="row"><input name="url" spellcheck="false"><button type="submit" class="primary">つなぐ</button></div>
-        <label>movie-editer のフォルダ</label>
-        <div class="row"><input name="repo" spellcheck="false" placeholder="この PC で serve を起動するときだけ（例 ~/movie-editer）"><button type="button" class="pick">選ぶ…</button></div>
-      </form></details>
-      <div class="notice" hidden><span class="text"></span><button type="button" class="open-prepare">準備を開く</button></div>
-      <div class="status"></div>
-      <div class="service"><span class="line"></span><button type="button" class="restart" hidden>serve を再起動</button></div>
-      <div class="topics" tabindex="0"></div>
-      <div class="hint">トピックをダブルクリック（または選んで Return）で開く。edit.json が無いトピックは、先に /cut でカットを作る</div>`;
+      <header><span class="crumb-box"></span><span class="nav-box"></span><span class="user">
+        <button type="button" class="open-prepare" title="Homebrew・Python・movie-editer・設定・更新を確かめて直す">準備</button>
+        <button type="button" class="toggle-conn">接続</button></span></header>
+      <main>
+        <details class="conn"><summary class="muted small">接続の設定</summary>
+        <form class="settings">
+          <label>serve の URL</label>
+          <div class="row"><input name="url" spellcheck="false"><button type="submit" class="primary">つなぐ</button></div>
+          <label>movie-editer のフォルダ</label>
+          <div class="row"><input name="repo" spellcheck="false" placeholder="この PC で serve を起動するときだけ（例 ~/movie-editer）"><button type="button" class="pick">選ぶ…</button></div>
+        </form></details>
+        <div class="notice" hidden><span class="text"></span><button type="button" class="small open-prepare">準備を開く</button></div>
+        <div class="status"></div>
+        <div class="service"><span class="line"></span><button type="button" class="small restart" hidden>serve を再起動</button></div>
+      </main>`;
     const form = this.el.querySelector('form')!;
     this.url = form.querySelector('[name=url]')!;
     this.repo = form.querySelector('[name=repo]')!;
     this.status = this.el.querySelector('.status')!;
-    this.list = this.el.querySelector('.topics')!;
     this.service = this.el.querySelector('.service')!;
     this.conn = this.el.querySelector('.conn')!;
-    this.hint = this.el.querySelector('.hint')!;
-    this.library = new Library(this.host);
-    this.list.before(this.library.el);
-    this.library.el.hidden = true;
+    this.pages = new Pages(this.host);
+    this.el.querySelector('.crumb-box')!.replaceWith(this.pages.crumb);
+    this.el.querySelector('.nav-box')!.replaceWith(this.pages.nav);
+    this.el.querySelector('main')!.append(this.pages.body);
+    // 上の帯の高さ（ボタンの帯・# の移動先が隠れないように。ビューアと同じ --head-h）
+    const header = this.el.querySelector('header')!;
+    if (typeof ResizeObserver !== 'undefined') {
+      new ResizeObserver(() => this.el.style.setProperty('--head-h', `${header.offsetHeight}px`)).observe(header);
+    }
     this.url.value = s.serveUrl;
     this.repo.value = s.repo;
     this.service.querySelector('.restart')!.addEventListener('click', () => void this.restart());
-    this.el.querySelector('.open-prepare')!.addEventListener('click', () => this.host.openPrepare());
+    for (const b of this.el.querySelectorAll('.open-prepare')) b.addEventListener('click', () => this.host.openPrepare());
+    this.el.querySelector('.toggle-conn')!.addEventListener('click', () => (this.conn.open = !this.conn.open));
     if (inTauri()) {
       // 常駐の様子が変わるたびにアプリが知らせる。前に保存したフォルダは常駐の設定にもある
       void listen<ServiceStatus>('studio://status', (e) => this.showService(e.payload));
@@ -150,11 +158,6 @@ export class Home {
       void this.reload();
     });
     form.querySelector('.pick')!.addEventListener('click', () => void this.pickRepo());
-    this.list.addEventListener('keydown', (e) => {
-      if (e.key !== 'Enter') return;
-      const sel = this.list.querySelector<HTMLElement>('.topic.sel');
-      if (sel) this.open(sel);
-    });
   }
 
   private async pickRepo(): Promise<void> {
@@ -195,8 +198,10 @@ export class Home {
   private setStatus(html: string, error = false): void {
     this.status.innerHTML = html;
     this.status.classList.toggle('error', error);
+    this.status.hidden = !html;
   }
 
+  /** serve につないで、いまのページ（一覧・動画）を読み直す */
   async reload(): Promise<void> {
     const url = this.url.value.trim() || loadSettings().serveUrl;
     let repo = this.repo.value.trim();
@@ -212,70 +217,12 @@ export class Home {
     if (err) {
       this.setStatus(esc(err), true);
       this.conn.open = true;
-      this.list.replaceChildren();
-      this.library.el.hidden = true;
-      this.library.stop();
+      this.pages.stop();
+      this.pages.body.replaceChildren();
       return;
     }
-    const st0 = await serviceStatus().catch(() => null);
-    this.showService(st0);
-    try {
-      if (await this.library.load()) {
-        this.setStatus('');
-        this.library.el.hidden = false;
-        this.list.hidden = true;
-        this.hint.hidden = true;
-        return;
-      }
-    } catch (e) {
-      this.setStatus(esc(e instanceof ApiError ? e.message : String(e)), true);
-      return;
-    }
-    // 前の serve：カットのあるトピックの一覧だけ
-    this.library.el.hidden = true;
-    this.list.hidden = false;
-    this.hint.hidden = false;
-    let videos: VideoSummary[];
-    try {
-      videos = await this.host.api.videos();
-    } catch (e) {
-      this.setStatus(esc(e instanceof ApiError ? e.message : String(e)), true);
-      return;
-    }
-    const st = await serviceStatus().catch(() => null);
-    const started = st?.mode === 'running' ? '（アプリが常駐させている serve）' : '';
-    this.setStatus(`${esc(url)} につながりました${started}`);
-    this.showService(st);
-    this.fill(videos);
-  }
-
-  fill(videos: VideoSummary[]): void {
-    const rows: string[] = [];
-    for (const v of videos) {
-      if (!v.topics.length) continue;
-      rows.push(`<div class="video"><b>${esc(v.name)}</b>${v.video || v.proxy ? '' : '<span class="warn">元動画が見つからない</span>'}</div>`);
-      for (const t of v.topics) {
-        const id = `topic_${String(t.topic).padStart(2, '0')}`;
-        const none = t.revision === null;
-        const state = none ? 'edit.json なし' : `版 ${t.revision}（${t.by === 'human' ? '人' : 'AI'}・${t.step ?? ''}）`;
-        rows.push(
-          `<div class="topic${none ? ' none' : ''}" data-name="${esc(v.name)}" data-topic="${t.topic}">` +
-            `<span class="id">${id}</span><span class="t">${esc(t.title)}</span><span class="state">${esc(state)}</span></div>`,
-        );
-      }
-    }
-    this.list.innerHTML = rows.join('') || '<div class="empty">トピックのある動画がありません</div>';
-    for (const el of this.list.querySelectorAll<HTMLElement>('.topic')) {
-      el.addEventListener('click', () => {
-        this.list.querySelectorAll('.topic.sel').forEach((x) => x.classList.remove('sel'));
-        el.classList.add('sel');
-      });
-      el.addEventListener('dblclick', () => this.open(el));
-    }
-  }
-
-  private open(el: HTMLElement): void {
-    if (el.classList.contains('none')) return;
-    this.host.openTopic(el.dataset.name!, Number(el.dataset.topic));
+    this.showService(await serviceStatus().catch(() => null));
+    this.setStatus('');
+    await this.pages.load();
   }
 }

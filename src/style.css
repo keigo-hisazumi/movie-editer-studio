@@ -79,95 +79,101 @@ input {
   padding: 5px 7px;
 }
 
-/* ---------------------------------------------------------------- 一覧 */
+/* ---------------------------------------------------------------- 一覧（ホーム）
+ * 見た目はビューア（movie-editer-viewer の style.css を .vw の中だけに効くようにしたもの。pages.ts の installViewerCss）。
+ * ここには studio だけの所（接続の設定・知らせ・常駐の様子）を書く */
 
 .home {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
   height: 100%;
-  padding: 14px;
+  overflow: auto;
+  color-scheme: light dark;
 }
 
-.settings {
+.vw header .user button {
+  margin: 0;
+}
+
+.vw button:hover:not(:disabled) {
+  background: var(--chip);
+}
+
+.vw button.primary:hover:not(:disabled) {
+  background: var(--accent);
+  filter: brightness(1.1);
+}
+
+.vw input[type='checkbox'] {
+  padding: 0;
+  accent-color: var(--accent);
+}
+
+.vw .conn {
+  margin: 0 0 8px;
+}
+
+.vw .settings {
   display: grid;
   grid-template-columns: max-content 1fr;
   gap: 8px 12px;
   align-items: center;
+  max-width: 720px;
+  font-size: 13px;
 }
 
-.settings .row {
+.vw .settings .row {
   display: flex;
   gap: 6px;
 }
 
-.settings .row input {
+.vw .settings input {
   flex: 1;
+  font: inherit;
+  padding: 5px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  background: var(--card);
+  color: var(--fg);
 }
 
-.status.error {
-  color: var(--error);
+.vw .status,
+.vw .service {
+  font-size: 13px;
+  color: var(--muted);
+  margin: 0 0 4px;
+}
+
+.vw .status.error {
+  color: var(--warn);
+  font-weight: 600;
   white-space: pre-wrap;
   user-select: text;
 }
 
-.service {
+.vw .service {
   display: flex;
   gap: 8px;
   align-items: center;
-  color: var(--muted, #888);
-  font-size: 12px;
 }
 
-.service.warn {
-  color: var(--error);
+.vw .service.warn {
+  color: var(--warn);
 }
 
-.topics {
-  flex: 1;
-  overflow: auto;
-  background: var(--panel);
-  border: 1px solid var(--line);
-  border-radius: 6px;
-  padding: 4px 0;
-  outline: none;
-}
-
-.topics .video {
-  padding: 8px 12px 4px;
+.vw .notice {
   display: flex;
-  gap: 12px;
+  gap: 10px;
+  align-items: center;
+  padding: 6px 10px;
+  margin: 0 0 8px;
+  border: 1px solid var(--accent);
+  border-radius: 8px;
+  color: var(--accent);
+  font-size: 13px;
 }
 
-.topics .topic {
-  display: grid;
-  grid-template-columns: 90px 1fr max-content;
-  gap: 12px;
-  padding: 5px 12px 5px 28px;
-  cursor: default;
-  user-select: none;
-}
-
-.topics .topic:hover {
-  background: #2c2d33;
-}
-
-.topics .topic.sel {
-  background: #24525d;
-}
-
-.topics .topic.none {
-  color: var(--muted);
-}
-
-.topics .state {
-  color: var(--muted);
-}
-
-.topics .empty,
-.hint {
-  color: var(--muted);
-  padding: 8px 12px;
+.vw .notice.error {
+  border-color: var(--warn);
+  color: var(--warn);
 }
 
 /* ---------------------------------------------------------------- 編集画面 */
@@ -692,165 +698,4 @@ table.caps {
   font-size: 11px;
   white-space: pre-wrap;
   user-select: text;
-}
-
-/* ---------------------------------------------------------------- ホーム（元動画・トピック・依頼） */
-
-.conn summary {
-  color: var(--muted);
-  cursor: pointer;
-  margin-bottom: 6px;
-}
-
-.library {
-  flex: 1;
-  min-height: 0;
-  display: grid;
-  grid-template-columns: minmax(200px, 260px) 1fr;
-  grid-template-rows: 1fr minmax(120px, 30%);
-  gap: 10px;
-}
-
-.library .sources,
-.library .detail,
-.library .jobs {
-  background: var(--panel);
-  border: 1px solid var(--line);
-  border-radius: 6px;
-  overflow: auto;
-  min-height: 0;
-}
-
-.library .jobs {
-  grid-column: 1 / -1;
-}
-
-.library .empty {
-  color: var(--muted);
-  padding: 10px 12px;
-}
-
-.library .chip {
-  display: inline-block;
-  font-size: 11px;
-  color: var(--muted);
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  padding: 0 6px;
-  margin: 2px 4px 0 0;
-}
-
-.library .src {
-  padding: 6px 10px;
-  border-bottom: 1px solid var(--line);
-  cursor: default;
-}
-
-.library .src:hover {
-  background: #2c2d33;
-}
-
-.library .src.sel {
-  background: #24525d;
-}
-
-.library .src .date {
-  color: var(--muted);
-  font-size: 11px;
-  margin-left: 8px;
-}
-
-.library .head {
-  position: sticky;
-  top: 0;
-  display: flex;
-  gap: 8px;
-  align-items: center;
-  padding: 8px 12px;
-  background: var(--panel);
-  border-bottom: 1px solid var(--line);
-  z-index: 1;
-}
-
-.library .sel-count {
-  color: var(--muted);
-}
-
-.library .detail .actions {
-  padding: 0 12px 12px;
-}
-
-.library .topic {
-  display: grid;
-  grid-template-columns: 18px 26px 56px 1fr max-content max-content;
-  gap: 8px;
-  align-items: start;
-  padding: 6px 12px;
-  border-bottom: 1px solid var(--line);
-}
-
-.library .topic.nocut .title {
-  color: var(--muted);
-}
-
-.library .topic .id,
-.library .topic .start,
-.library .topic .summary,
-.library .topic summary {
-  color: var(--muted);
-}
-
-.library .topic summary {
-  cursor: pointer;
-  font-size: 12px;
-}
-
-.library .topic ul {
-  margin: 4px 0 0;
-  padding-left: 18px;
-  color: var(--muted);
-  font-size: 12px;
-}
-
-.library .job {
-  padding: 5px 12px;
-  border-bottom: 1px solid var(--line);
-}
-
-.library .job .line {
-  display: flex;
-  gap: 8px;
-  align-items: center;
-}
-
-.library .job .st {
-  min-width: 48px;
-  color: var(--muted);
-}
-
-.library .job.running .st {
-  color: var(--accent);
-}
-
-.library .job.error .st,
-.library .job .err {
-  color: var(--error);
-}
-
-.library .job .when,
-.library .job .step {
-  color: var(--muted);
-  font-size: 12px;
-}
-
-.library .job .err,
-.library .job pre {
-  white-space: pre-wrap;
-  user-select: text;
-  font-size: 12px;
-  margin: 4px 0 0;
-}
-
-.library .jobs > .head {
-  font-weight: bold;
 }
