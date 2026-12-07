@@ -23,6 +23,8 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 # serve は LAN の中の http だけなので TLS は入れない
 reqwest = { version = "0.13", default-features = false }
+# tauri-plugin-updater が reqwest を rustls（暗号の実装なし）で使うので、ring を入れて起動時に登録する（しないと Client を作るときに落ちる）
+rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
 
 [profile.release]
 codegen-units = 1

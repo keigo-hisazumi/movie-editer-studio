@@ -528,6 +528,7 @@ fn self_check_done(app: AppHandle, text: String, ok: bool) {
 }
 
 pub fn run() {
+    service::tls_init();
     let args: Vec<String> = std::env::args().collect();
     let check = selfcheck::from_args(&args);
     let hidden = args.iter().any(|a| a == "--hidden");
