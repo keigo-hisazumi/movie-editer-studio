@@ -1,12 +1,15 @@
 /**
  * 設定と、動画ごとのトピックの一覧。
  * - serve の URL（既定 http://127.0.0.1:8765。Windows など別の PC からは、Mac で `serve --lan` にしてその URL）
- * - movie-editer のフォルダ（この PC の serve につながらないとき、アプリが serve を起動する。閉じるときに止める）
+ * - movie-editer のフォルダ（アプリがメニューバーに常駐して serve --watch を動かし続ける。画面を閉じても止めない。
+ *   ターミナルで起動した serve がすでに動いていれば、それを使う）
+ * - 常駐の様子（serve・ビューアの依頼・処理中の依頼・movie-editer を新しくした後の再起動）
  */
 import { open as openDialog } from '@tauri-apps/plugin-dialog';
 import { Api, ApiError, localPort, type VideoSummary } from '../lib/api';
 import { esc } from '../lib/fmt';
-import { inTauri, serveLog, serveRunning, startServe } from '../lib/native';
+import { listen } from '@tauri-apps/api/event';
+import { inTauri, restartServe, serveLog, serviceConfig, serviceStatus, setService, type ServiceStatus } from '../lib/native';
 import { loadSettings, saveSettings } from '../lib/settings';
 
 export interface HomeHost {
@@ -16,27 +19,46 @@ export interface HomeHost {
 
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
 
-/** serve につながるか確かめ、この PC の serve でつながらなければ起動する。つながらなければその理由 */
+/** 常駐に movie-editer のフォルダを伝え（この PC の serve のとき）、serve につながるまで待つ。つながらなければその理由 */
 export async function ensureServe(api: Api, repo: string): Promise<string | null> {
-  if (await api.alive()) return null;
   const port = localPort(api.base);
+  if (inTauri() && port !== null) await setService(repo, port).catch(() => undefined);
+  if (await api.alive()) return null;
   if (!repo || port === null || !inTauri()) {
     const hint = 'Mac で .venv/bin/python -m shorts serve を起動するか、movie-editer のフォルダを設定してください';
     return `${api.base} につながりません。${hint}`;
   }
-  try {
-    await startServe(repo, port);
-  } catch (e) {
-    return String(e);
-  }
-  for (let n = 0; n < 60; n++) {
-    // 最大 15 秒待つ
+  for (let n = 0; n < 120; n++) {
+    // 最大 30 秒待つ（アプリの常駐が 2 秒ごとに起動を確かめる）
     if (await api.alive()) return null;
-    if (!(await serveRunning())) break;
+    const st = await serviceStatus().catch(() => null);
+    if (st?.mode === 'stopped') return `serve が起動しませんでした：${st.message}`;
     await sleep(250);
   }
   const log = await serveLog().catch(() => '');
   return `serve が起動しませんでした：${log.slice(-600) || '（出力なし）'}`;
+}
+
+/** 常駐の様子の 1 行（HTML） */
+export function serviceLine(s: ServiceStatus | null): string {
+  if (!s) return '';
+  const mode: Record<string, string> = {
+    running: '常駐：serve 動作中',
+    external: 'serve：ほかで起動したものを使用中',
+    starting: '常駐：serve を起動しています…',
+    stopped: '常駐：serve が止まっています',
+    off: '',
+  };
+  const parts = [mode[s.mode] ?? ''];
+  const w = s.api?.watch;
+  if (w) parts.push(w.enabled ? (w.reason ? `ビューアの依頼：受け付け中（${esc(w.reason)}）` : 'ビューアの依頼：受け付け中') : `ビューアの依頼：無効（${esc(w.reason)}）`);
+  const j = s.api?.jobs;
+  if (j?.running) {
+    const r = j.running as { action?: string; video?: string; step?: string };
+    parts.push(`処理中：${esc(r.video ?? '')} ${esc(r.action ?? '')} ${esc(r.step ?? '')}`);
+  }
+  if (j && j.queued > 0) parts.push(`待ち ${j.queued} 件`);
+  return parts.filter(Boolean).join('・');
 }
 
 export class Home {
@@ -45,6 +67,7 @@ export class Home {
   private readonly repo: HTMLInputElement;
   private readonly status: HTMLElement;
   private readonly list: HTMLElement;
+  private readonly service: HTMLElement;
 
   constructor(private readonly host: HomeHost) {
     const s = loadSettings();
@@ -58,6 +81,7 @@ export class Home {
         <div class="row"><input name="repo" spellcheck="false" placeholder="この PC で serve を起動するときだけ（例 ~/movie-editer）"><button type="button" class="pick">選ぶ…</button></div>
       </form>
       <div class="status"></div>
+      <div class="service"><span class="line"></span><button type="button" class="restart" hidden>serve を再起動</button></div>
       <div class="topics" tabindex="0"></div>
       <div class="hint">トピックをダブルクリック（または選んで Return）で開く。edit.json が無いトピックは、先に /cut でカットを作る</div>`;
     const form = this.el.querySelector('form')!;
@@ -65,8 +89,18 @@ export class Home {
     this.repo = form.querySelector('[name=repo]')!;
     this.status = this.el.querySelector('.status')!;
     this.list = this.el.querySelector('.topics')!;
+    this.service = this.el.querySelector('.service')!;
     this.url.value = s.serveUrl;
     this.repo.value = s.repo;
+    this.service.querySelector('.restart')!.addEventListener('click', () => void this.restart());
+    if (inTauri()) {
+      // 常駐の様子が変わるたびにアプリが知らせる。前に保存したフォルダは常駐の設定にもある
+      void listen<ServiceStatus>('studio://status', (e) => this.showService(e.payload));
+      void serviceStatus().then((st) => this.showService(st));
+      if (!s.repo) void serviceConfig().then((c) => {
+        if (c?.repo && !this.repo.value) this.repo.value = c.repo;
+      });
+    }
     form.addEventListener('submit', (e) => {
       e.preventDefault();
       void this.reload();
@@ -83,6 +117,26 @@ export class Home {
     if (!inTauri()) return;
     const d = await openDialog({ directory: true, title: 'movie-editer のフォルダ', defaultPath: this.repo.value || undefined });
     if (typeof d === 'string') this.repo.value = d;
+  }
+
+  showService(s: ServiceStatus | null): void {
+    const outdated = !!s?.api?.outdated;
+    const mine = s?.mode === 'running' || s?.mode === 'stopped';
+    let line = serviceLine(s);
+    if (outdated) line += '・movie-editer が新しくなっています（serve を再起動すると反映されます）';
+    this.service.querySelector('.line')!.innerHTML = line;
+    this.service.classList.toggle('warn', outdated || s?.mode === 'stopped');
+    (this.service.querySelector('.restart') as HTMLButtonElement).hidden = !(mine && (outdated || s?.mode === 'stopped'));
+  }
+
+  private async restart(): Promise<void> {
+    const st = await serviceStatus().catch(() => null);
+    const busy = !!st?.api?.jobs?.running || (st?.api?.jobs?.queued ?? 0) > 0;
+    if (busy && !window.confirm('処理中・待ちの依頼があります。serve を再起動すると止まります。再起動しますか？')) return;
+    await restartServe();
+    this.setStatus('serve を再起動しています…');
+    await sleep(2500);
+    await this.reload();
   }
 
   private setStatus(html: string, error = false): void {
@@ -109,8 +163,10 @@ export class Home {
       this.setStatus(esc(e instanceof ApiError ? e.message : String(e)), true);
       return;
     }
-    const started = (await serveRunning()) ? '（アプリが起動した serve）' : '';
+    const st = await serviceStatus().catch(() => null);
+    const started = st?.mode === 'running' ? '（アプリが常駐させている serve）' : '';
     this.setStatus(`${esc(url)} につながりました${started}`);
+    this.showService(st);
     this.fill(videos);
   }
 

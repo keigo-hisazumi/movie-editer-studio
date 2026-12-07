@@ -1,5 +1,5 @@
 /**
- * アプリ（Tauri の Rust 側、src-tauri/src/lib.rs）に頼むこと：serve への HTTP・serve の起動と停止・記録の書き込み・self-check。
+ * アプリ（Tauri の Rust 側、src-tauri/src/lib.rs）に頼むこと：serve への HTTP・常駐（serve の見張り）・画面を隠す・終わる・記録の書き込み・self-check。
  *
  * serve は CORS のヘッダーを返さないので、API は画面（WebView）の fetch でなく Rust 側から呼ぶ。
  * 動画（<video>）は CORS が要らないので、画面から serve の URL をそのまま読む。
@@ -41,16 +41,42 @@ export async function httpBytes(url: string, timeoutMs: number): Promise<ArrayBu
   return r.arrayBuffer();
 }
 
-/** movie-editer のフォルダの serve を起動する（起動できなければ例外。理由は文字列） */
-export const startServe = (repo: string, port: number): Promise<void> => invoke('start_serve', { repo, port });
-/** アプリが起動した serve が動いているか */
-export const serveRunning = async (): Promise<boolean> => (inTauri() ? invoke<boolean>('serve_running') : false);
+/** 常駐（メニューバー）の設定。repo が空なら serve を起動しない */
+export interface ServiceConfig {
+  repo: string;
+  port: number;
+  prevent_sleep: boolean;
+}
+
+/** serve の /api/status（movie-editer の shorts/service.py） */
+export interface ServeApiStatus {
+  api?: number;
+  commit?: string;
+  outdated?: boolean;
+  service?: boolean;
+  watch?: { enabled: boolean; connected: boolean; reason: string; last_scan: string | null };
+  jobs?: { running: Record<string, unknown> | null; queued: number; last: Record<string, unknown> | null };
+}
+
+/** 常駐の様子（off・starting・running・external・stopped） */
+export interface ServiceStatus {
+  mode: 'off' | 'starting' | 'running' | 'external' | 'stopped';
+  message: string;
+  api: ServeApiStatus | null;
+}
+
+/** movie-editer のフォルダとポートを決める（アプリが保存し、serve --watch を起動し直して見張る） */
+export const setService = (repo: string, port: number): Promise<ServiceConfig> => invoke('set_service', { repo, port });
+export const serviceConfig = async (): Promise<ServiceConfig | null> => (inTauri() ? invoke<ServiceConfig>('service_config') : null);
+export const serviceStatus = async (): Promise<ServiceStatus | null> => (inTauri() ? invoke<ServiceStatus>('service_status') : null);
+/** アプリが起動した serve を起動し直す */
+export const restartServe = (): Promise<void> => invoke('restart_serve');
 /** アプリが起動した serve の出力（最後の 4000 文字ほど） */
 export const serveLog = (): Promise<string> => invoke<string>('serve_log');
-/** アプリが起動した serve を止める（ターミナルで起動した serve は止めない） */
-export const stopServe = async (): Promise<void> => {
-  if (inTauri()) await invoke('stop_serve');
-};
+/** 画面を隠す（serve は動かし続ける。メニューバーに残る） */
+export const hideWindow = (): Promise<void> => invoke('hide_window');
+/** アプリを終わらせる（依頼が処理中ならアプリが聞く） */
+export const quitApp = (): Promise<void> => invoke('quit_app');
 
 /** 思わぬエラーを記録に書く。記録の場所を返す */
 export async function writeLog(title: string, text: string): Promise<string> {

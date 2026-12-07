@@ -111,6 +111,18 @@ input {
   user-select: text;
 }
 
+.service {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  color: var(--muted, #888);
+  font-size: 12px;
+}
+
+.service.warn {
+  color: var(--error);
+}
+
 .topics {
   flex: 1;
   overflow: auto;

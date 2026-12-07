@@ -1,14 +1,17 @@
-//! serve を自分で起動する（movie-editer のフォルダが設定されていて、serve が動いていないとき）。
+//! movie-editer の serve の子プロセス（起動・停止・終わったかの確かめ・出力の記録）。
 //!
-//! 起動した serve はアプリを閉じるときに止める。自分で起動していない serve（ターミナルで起動したもの）は止めない。
+//! 見張って起動し直すのは service.rs。ここは 1 回分の起動と停止だけを受け持つ。
+//! 出力は画面に出す分（最後の LOG_MAX 文字ほど）と、ファイル（serve.log。LOG_FILE_MAX を超えたら 1 世代残して切り替える）に書く。
 
-use std::io::Read;
+use std::fs::{File, OpenOptions};
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 const LOG_MAX: usize = 4000;
+pub const LOG_FILE_MAX: u64 = 10 * 1024 * 1024;
 
 /// movie-editer の仮想環境の python（Windows は .venv\Scripts\python.exe）
 pub fn venv_python(repo: &Path) -> PathBuf {
@@ -30,6 +33,18 @@ pub fn expand_home(p: &str) -> PathBuf {
     }
 }
 
+/// GUI のアプリはターミナルの PATH を持たないので、Homebrew などのよくある入れ場所を足す（ffmpeg・claude・git を見つけるため）
+pub fn path_with_extras() -> String {
+    let mut dirs: Vec<String> = std::env::var("PATH").unwrap_or_default().split(':').filter(|s| !s.is_empty()).map(String::from).collect();
+    for d in ["/opt/homebrew/bin", "/usr/local/bin", "~/.local/bin", "~/.claude/local", "~/.npm-global/bin", "~/.volta/bin", "~/.bun/bin"] {
+        let p = expand_home(d).display().to_string();
+        if !dirs.contains(&p) && Path::new(&p).is_dir() {
+            dirs.push(p);
+        }
+    }
+    dirs.join(":")
+}
+
 /// 出力の最後の LOG_MAX 文字ほどを残す
 fn push_log(log: &Mutex<String>, chunk: &str) {
     let mut s = log.lock().unwrap();
@@ -43,18 +58,69 @@ fn push_log(log: &Mutex<String>, chunk: &str) {
     }
 }
 
+/// 出力を書くファイル。大きくなったら serve.log.1 に名前を変えて新しく始める
+pub struct LogFile {
+    path: PathBuf,
+    file: Option<File>,
+}
+
+impl LogFile {
+    pub fn new(path: PathBuf) -> Self {
+        Self { path, file: None }
+    }
+
+    pub fn write(&mut self, text: &str) {
+        if self.file.is_none() {
+            if let Some(dir) = self.path.parent() {
+                let _ = std::fs::create_dir_all(dir);
+            }
+            self.file = OpenOptions::new().create(true).append(true).open(&self.path).ok();
+        }
+        let Some(f) = self.file.as_mut() else { return };
+        let _ = f.write_all(text.as_bytes());
+        if f.metadata().map(|m| m.len() > LOG_FILE_MAX).unwrap_or(false) {
+            self.file = None;
+            let _ = std::fs::rename(&self.path, self.path.with_extension("log.1"));
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct ServeProcess {
     child: Mutex<Option<Child>>,
     log: Arc<Mutex<String>>,
+    file: Arc<Mutex<Option<LogFile>>>,
+}
+
+/// 子プロセスの様子
+#[derive(Debug, PartialEq, Eq)]
+pub enum ChildState {
+    /// 起動していない（または止めた）
+    None,
+    Running,
+    /// 終わった（終了コード。シグナルで終わったなどで無ければ None）
+    Exited(Option<i32>),
 }
 
 impl ServeProcess {
-    pub fn running(&self) -> bool {
+    pub fn set_log_file(&self, path: PathBuf) {
+        *self.file.lock().unwrap() = Some(LogFile::new(path));
+    }
+
+    /// いまの様子。終わっていたら子を片付ける（次の呼び出しからは None）
+    pub fn state(&self) -> ChildState {
         let mut c = self.child.lock().unwrap();
-        match c.as_mut() {
-            Some(ch) => matches!(ch.try_wait(), Ok(None)),
-            None => false,
+        let Some(ch) = c.as_mut() else { return ChildState::None };
+        match ch.try_wait() {
+            Ok(None) => ChildState::Running,
+            Ok(Some(st)) => {
+                *c = None;
+                ChildState::Exited(st.code())
+            }
+            Err(_) => {
+                *c = None;
+                ChildState::Exited(None)
+            }
         }
     }
 
@@ -62,22 +128,37 @@ impl ServeProcess {
         self.log.lock().unwrap().clone()
     }
 
-    /// 起動する。起動できなければその理由
-    pub fn start(&self, repo: &Path, port: u16) -> Result<(), String> {
+    /// 記録に 1 行書く（起動・停止などアプリ側のできごと）
+    pub fn note(&self, text: &str) {
+        let line = format!("[studio] {text}\n");
+        push_log(&self.log, &line);
+        if let Some(f) = self.file.lock().unwrap().as_mut() {
+            f.write(&line);
+        }
+    }
+
+    /// `shorts serve --port <port> <extra>` を起動する。起動できなければその理由
+    pub fn start(&self, repo: &Path, port: u16, extra: &[&str], service: bool) -> Result<(), String> {
         let py = venv_python(repo);
         if !py.exists() {
             return Err(format!("{} がありません（movie-editer のフォルダを確かめてください）", py.display()));
         }
         self.stop();
-        self.log.lock().unwrap().clear();
         let mut cmd = Command::new(&py);
         cmd.args(["-m", "shorts", "serve", "--port", &port.to_string()])
+            .args(extra)
             .current_dir(repo)
             .env("PYTHONUNBUFFERED", "1")
             .env("PYTHONIOENCODING", "utf-8")
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
+        if cfg!(unix) {
+            cmd.env("PATH", path_with_extras());
+        }
+        if service {
+            cmd.env("SHORTS_SERVICE", "1");
+        }
         #[cfg(windows)]
         {
             use std::os::windows::process::CommandExt;
@@ -89,6 +170,7 @@ impl ServeProcess {
             .flatten()
         {
             let log = Arc::clone(&self.log);
+            let file = Arc::clone(&self.file);
             std::thread::spawn(move || {
                 let mut out = out;
                 let mut buf = [0u8; 4096];
@@ -96,7 +178,11 @@ impl ServeProcess {
                     if n == 0 {
                         break;
                     }
-                    push_log(&log, &String::from_utf8_lossy(&buf[..n]));
+                    let text = String::from_utf8_lossy(&buf[..n]);
+                    push_log(&log, &text);
+                    if let Some(f) = file.lock().unwrap().as_mut() {
+                        f.write(&text);
+                    }
                 }
             });
         }
@@ -158,8 +244,47 @@ mod tests {
     #[test]
     fn missing_python() {
         let s = ServeProcess::default();
-        let err = s.start(Path::new("/nonexistent/movie-editer"), 8765).unwrap_err();
+        let err = s.start(Path::new("/nonexistent/movie-editer"), 8765, &[], false).unwrap_err();
         assert!(err.contains("がありません"));
-        assert!(!s.running());
+        assert_eq!(s.state(), ChildState::None);
+    }
+
+    #[test]
+    fn log_file_rotates() {
+        let dir = std::env::temp_dir().join(format!("studio-log-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let path = dir.join("serve.log");
+        let mut f = LogFile::new(path.clone());
+        let chunk = "x".repeat(1024 * 1024);
+        for _ in 0..11 {
+            f.write(&chunk);
+        }
+        f.write("後\n");
+        assert!(path.with_extension("log.1").exists());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "後\n");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn exit_code_is_reported() {
+        let dir = std::env::temp_dir().join(format!("studio-serve-{}", std::process::id()));
+        let bin = dir.join(".venv").join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        let py = bin.join("python");
+        std::fs::write(&py, "#!/bin/sh\necho started\nexit 75\n").unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&py, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let s = ServeProcess::default();
+        s.start(&dir, 8765, &["--watch"], true).unwrap();
+        let end = Instant::now() + Duration::from_secs(5);
+        let mut st = s.state();
+        while st == ChildState::Running && Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(20));
+            st = s.state();
+        }
+        assert_eq!(st, ChildState::Exited(Some(75)));
+        assert_eq!(s.state(), ChildState::None);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
