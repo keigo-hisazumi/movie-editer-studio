@@ -18,7 +18,7 @@
     "@tauri-apps/cli": "^2.13.0",
     "ajv": "^8.17.1",
     "jsdom": "^31.0.1",
-    "movie-editer-schema": "github:keigo-hisazumi/movie-editer-schema#0848735206d3113e2b4fc196c6e251327e3cdb30",
+    "movie-editer-schema": "github:keigo-hisazumi/movie-editer-schema#v2.3.0",
     "typescript": "~7.0.2",
     "vite": "^8.4.1",
     "vitest": "^5.1.2"
