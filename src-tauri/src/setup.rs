@@ -205,9 +205,21 @@ pub fn check(repo: &str, quick: bool) -> Value {
         let r = expand_home(repo);
         items.extend(doctor_items(&r, quick));
         mark_waiting(&mut items, missing_volume(&r));
+        add_rust(&mut items, which("cargo").is_some(), which("brew").is_some());
     }
     let ok = items.iter().filter(|i| i["required"] == true).all(|i| i["status"] == "ok" || i["waiting"] == true);
     json!({"ok": ok, "repo": repo, "quick": quick, "items": items})
+}
+
+/// 声の処理がまだ入っていなくて Rust（cargo）が無ければ、声の処理の前に Rust の項目を足す
+/// （ノイズ除去の deepfilterlib は Mac 向けの出来上がったものが無く、入れるときに Rust でビルドする）
+pub fn add_rust(items: &mut Vec<Value>, has_cargo: bool, has_brew: bool) {
+    if has_cargo {
+        return;
+    }
+    let Some(at) = items.iter().position(|i| i["id"] == "voice" && !matches!(i["status"].as_str(), Some("ok") | Some("skip"))) else { return };
+    let fix = if has_brew { brew_fix(&["rust"]) } else { json!({"kind": "manual", "help": "先に Homebrew を入れる"}) };
+    items.insert(at, item("rust", "Rust（声の処理を入れるのに使う）", "missing", false, "ノイズ除去（DeepFilterNet）をビルドするのに使います", fix));
 }
 
 /// 外付けのドライブがまだつながっていない（ログイン直後など）なら、元動画・出力の項目は「待っている」にする
@@ -389,6 +401,18 @@ mod tests {
         mark_waiting(&mut items, Some("RAID".into()));
         assert_eq!((items[0]["status"].as_str(), items[0]["waiting"].as_bool()), (Some("warn"), Some(true)));
         assert_eq!(items[1]["status"], "missing");
+    }
+
+    #[test]
+    fn rust_before_voice() {
+        let mut items = vec![json!({"id": "venv", "status": "ok"}), json!({"id": "voice", "status": "missing"})];
+        add_rust(&mut items, true, true);
+        assert_eq!(items.len(), 2);
+        add_rust(&mut items, false, true);
+        assert_eq!((items[1]["id"].as_str(), items[1]["fix"]["kind"].as_str()), (Some("rust"), Some("brew")));
+        let mut ok = vec![json!({"id": "voice", "status": "ok"})];
+        add_rust(&mut ok, false, true);
+        assert_eq!(ok.len(), 1);
     }
 
     #[test]
