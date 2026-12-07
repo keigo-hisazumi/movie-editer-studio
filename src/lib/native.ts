@@ -60,7 +60,7 @@ export interface ServeApiStatus {
 
 /** 常駐の様子（off・starting・running・external・stopped） */
 export interface ServiceStatus {
-  mode: 'off' | 'starting' | 'running' | 'external' | 'stopped';
+  mode: 'off' | 'setup' | 'waiting' | 'starting' | 'running' | 'external' | 'stopped';
   message: string;
   api: ServeApiStatus | null;
 }
@@ -77,6 +77,53 @@ export const serveLog = (): Promise<string> => invoke<string>('serve_log');
 export const hideWindow = (): Promise<void> => invoke('hide_window');
 /** アプリを終わらせる（依頼が処理中ならアプリが聞く） */
 export const quitApp = (): Promise<void> => invoke('quit_app');
+
+/** 環境の確かめの項目（movie-editer の `shorts doctor --json` と同じ形。studio 自身が確かめるものも同じ形） */
+export interface EnvFix {
+  /** auto（shorts setup）・pick_folder・pick_file（選んで shorts setup config）・manual（手で）・brew（Homebrew で入れる）・clone（movie-editer を入れる） */
+  kind: 'auto' | 'pick_folder' | 'pick_file' | 'manual' | 'brew' | 'clone';
+  setup?: string;
+  arg?: string;
+  help?: string;
+  url?: string;
+  command?: string;
+  /** manual のとき開くもの（terminal・fda） */
+  open?: string;
+  packages?: string[];
+  dest?: string;
+  label?: string;
+}
+
+export interface EnvItem {
+  id: string;
+  title: string;
+  status: 'ok' | 'missing' | 'warn' | 'error' | 'skip';
+  required: boolean;
+  detail: string;
+  fix: EnvFix | null;
+  /** 外付けのドライブがつながるのを待っている（元動画・出力。準備が足りないことにはしない） */
+  waiting?: boolean;
+}
+
+export interface EnvResult {
+  ok: boolean;
+  repo: string;
+  quick: boolean;
+  items: EnvItem[];
+}
+
+/** 環境を確かめる（quick なら Firestore・git fetch を飛ばす。ふだんは数秒）。必須が足りなければアプリは serve を起動しない */
+export const envCheck = (quick: boolean): Promise<EnvResult> => invoke<EnvResult>('env_check', { quick });
+/** 最後に確かめた結果（まだなら null） */
+export const envLast = async (): Promise<EnvResult | null> => (inTauri() ? invoke<EnvResult | null>('env_last') : null);
+/**
+ * 直す。kind：brew（arg はパッケージ）・clone（arg は置き場所）・setup（arg は shorts setup の項目、extra はその引数）。
+ * 出力は studio://setup-log で 1 行ずつ届く。失敗したら例外（理由）
+ */
+export const runFix = (kind: 'brew' | 'clone' | 'setup', arg: string, extra: string[] = []): Promise<void> =>
+  invoke('run_fix', { kind, arg, extra });
+/** ターミナル（terminal）・フルディスクアクセスの設定（fda）・https の URL を開く */
+export const openExternal = (target: string): Promise<void> => invoke('open_external', { target });
 
 /** 思わぬエラーを記録に書く。記録の場所を返す */
 export async function writeLog(title: string, text: string): Promise<string> {

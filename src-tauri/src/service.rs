@@ -6,6 +6,9 @@
 //!   - 落ちたら 5 秒置いて起動し直す。1 分に 3 回を超えたら止めて知らせる（設定を変える・「再起動」でやり直す）
 //!   - 終了コード 75（serve の `POST /api/service/restart`）なら待たずに起動し直す
 //!   - ターミナルで起動した serve がすでにそのポートで動いていたら、それを使い、自分では起動しない
+//! - 準備ができていない（起動時の確かめで必須が足りない）間は起動しない（mode: setup。`set_hold`）
+//! - 元動画・出力のある外付けのドライブ（/Volumes/…）がまだつながっていなければ、つながるまで待つ（mode: waiting）。
+//!   5 分たってもつながらなければ一度知らせる
 //! - 状態が変わるたび、依頼が終わるたびに呼び出し側（lib.rs：メニューバー・画面・通知）に知らせる
 
 use std::path::{Path, PathBuf};
@@ -17,12 +20,14 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::serve::{expand_home, ChildState, ServeProcess};
+use crate::setup::missing_volume;
 
 pub const RESTART_CODE: i32 = 75;
 const TICK: Duration = Duration::from_secs(2);
 const RETRY_AFTER: Duration = Duration::from_secs(5);
 const CRASH_WINDOW: Duration = Duration::from_secs(60);
 const CRASH_LIMIT: usize = 3;
+const VOLUME_NOTICE_AFTER: Duration = Duration::from_secs(300);
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(default)]
@@ -59,7 +64,8 @@ impl ServiceConfig {
 /// 常駐の様子（画面・メニューバーに出す）
 #[derive(Serialize, Clone, Debug, Default, PartialEq)]
 pub struct Status {
-    /// off（フォルダ未設定）・starting・running（自分が起動した serve）・external（ほかで起動した serve）・stopped（落ちて止めた）
+    /// off（フォルダ未設定）・setup（準備が終わっていない）・waiting（外付けのドライブを待っている）・starting・
+    /// running（自分が起動した serve）・external（ほかで起動した serve）・stopped（落ちて止めた）
     pub mode: String,
     pub message: String,
     /// serve の `/api/status`（つながらなければ null）
@@ -149,6 +155,7 @@ pub fn job_message(job: &Value) -> (String, String) {
 
 type Listener = Box<dyn Fn(&Status) + Send + Sync>;
 type JobListener = Box<dyn Fn(&Value) + Send + Sync>;
+type NoticeListener = Box<dyn Fn(&str, &str) + Send + Sync>;
 
 pub struct Service {
     pub proc: ServeProcess,
@@ -160,6 +167,8 @@ pub struct Service {
     stopping: AtomicBool,
     on_status: Mutex<Option<Listener>>,
     on_job: Mutex<Option<JobListener>>,
+    on_notice: Mutex<Option<NoticeListener>>,
+    hold: Mutex<Option<String>>,
 }
 
 impl Service {
@@ -177,6 +186,8 @@ impl Service {
             stopping: AtomicBool::new(false),
             on_status: Mutex::new(None),
             on_job: Mutex::new(None),
+            on_notice: Mutex::new(None),
+            hold: Mutex::new(None),
         })
     }
 
@@ -186,6 +197,22 @@ impl Service {
 
     pub fn on_job(&self, f: impl Fn(&Value) + Send + Sync + 'static) {
         *self.on_job.lock().unwrap() = Some(Box::new(f));
+    }
+
+    /// 知らせ（題, 本文）。外付けのドライブがつながらないときなど
+    pub fn on_notice(&self, f: impl Fn(&str, &str) + Send + Sync + 'static) {
+        *self.on_notice.lock().unwrap() = Some(Box::new(f));
+    }
+
+    fn notice(&self, title: &str, body: &str) {
+        if let Some(f) = self.on_notice.lock().unwrap().as_ref() {
+            f(title, body);
+        }
+    }
+
+    /// 準備ができていない理由（Some の間は serve を起動しない。動いているものは止めない）
+    pub fn set_hold(&self, why: Option<String>) {
+        *self.hold.lock().unwrap() = why;
     }
 
     pub fn config(&self) -> ServiceConfig {
@@ -265,6 +292,8 @@ impl Service {
         let mut gave_up: Option<String> = None;
         let mut last_job: Option<String> = None;
         let mut first_api = true;
+        let mut volume_since: Option<Instant> = None;
+        let mut volume_noticed = false;
         while !self.stopping.load(Ordering::SeqCst) {
             let cfg = self.config();
             if self.changed.swap(false, Ordering::SeqCst) {
@@ -314,7 +343,20 @@ impl Service {
                     message = why.clone();
                 } else if api.is_some() {
                     mode = "external"; // ターミナルなどで起動した serve
+                } else if let Some(why) = self.hold.lock().unwrap().clone() {
+                    mode = "setup";
+                    message = why;
+                } else if let Some(vol) = missing_volume(&expand_home(&cfg.repo)) {
+                    mode = "waiting";
+                    message = format!("外付けのドライブ「{vol}」がつながるのを待っています");
+                    let since = *volume_since.get_or_insert_with(Instant::now);
+                    if !volume_noticed && since.elapsed() >= VOLUME_NOTICE_AFTER {
+                        volume_noticed = true;
+                        self.notice("外付けのドライブがつながりません", &format!("「{vol}」がつながると serve を起動します"));
+                    }
                 } else if wait_until.is_none_or(|t| Instant::now() >= t) {
+                    volume_since = None;
+                    volume_noticed = false;
                     wait_until = None;
                     if let Err(e) = self.start_child(&cfg) {
                         self.proc.note(&e);
