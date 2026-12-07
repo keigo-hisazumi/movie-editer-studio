@@ -5,6 +5,9 @@
 //!   動かし続ける（`set_service`・`service_status`・`restart_serve`・`serve_log`）。画面を閉じても serve は止めず、
 //!   止めるのはメニューバーの「終了」か ⌘Q（`quit_app`）。ログイン時に画面を出さずに起動する（`--hidden`、tauri-plugin-autostart）。
 //!   常駐している間は Mac をスリープさせない（power.rs）。依頼が終わったら通知を出す
+//! - 起動時の確かめと「準備」（setup.rs）：起動のたびに素早く確かめ（`shorts doctor --quick`）、必須が足りなければ serve を起動せずに
+//!   「準備」の画面を出す（`env_check`・`env_last`・`run_fix`・`open_external`）。起動の少し後と 1 日 1 回、裏で詳しく確かめ
+//!   （Firestore・git fetch）、movie-editer などに更新があればメニューバーと通知で知らせる
 //! - 思わぬエラーの記録（`write_log`）：Mac は ~/Library/Logs/movie-editer studio.log、Windows は AppData の中
 //! - self-check（`--self-check [動画]`）：書き出したアプリで動画を再生できるかを CI で確かめる（`self_check_target`・`self_check_done`）
 
@@ -12,14 +15,16 @@ mod power;
 mod selfcheck;
 mod serve;
 mod service;
+mod setup;
 
 use std::io::Write;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use serde::Serialize;
+use serde_json::Value;
 use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{TrayIcon, TrayIconBuilder};
 use tauri::{AppHandle, Emitter, Manager, RunEvent, State, Wry};
@@ -82,6 +87,107 @@ fn error_text(status: u16, body: &[u8]) -> String {
 }
 
 type Svc = Arc<Service>;
+
+/// 環境の確かめの最後の結果（画面・メニューバーに出す）
+#[derive(Default)]
+struct Env {
+    last: Mutex<Option<Value>>,
+    /// 更新を知らせたか（同じ起動の中で何度も知らせない）
+    update_noticed: AtomicBool,
+}
+
+impl Env {
+    fn flags(&self) -> (bool, bool) {
+        match self.last.lock().unwrap().as_ref() {
+            Some(r) => (r.get("ok").and_then(Value::as_bool) == Some(false), setup::has_update(r)),
+            None => (false, false),
+        }
+    }
+}
+
+/// 確かめて覚え、準備ができていなければ serve を起動させない。メニューバー・画面に知らせる
+fn check_env(app: &AppHandle, quick: bool) -> Value {
+    let svc = app.state::<Svc>();
+    let repo = svc.config().repo;
+    let mut res = setup::check(&repo, quick);
+    let env = app.state::<Env>();
+    {
+        let mut last = env.last.lock().unwrap();
+        // 素早い確かめ（git fetch をしない）は更新が分からないので、前に詳しく確かめた更新の項目を残す
+        let same_repo = last.as_ref().is_some_and(|p| p["repo"] == res["repo"]);
+        if quick && same_repo {
+            if let (Some(prev), Some(items)) = (last.as_ref(), res.get_mut("items").and_then(Value::as_array_mut)) {
+                if setup::has_update(prev) {
+                    if let Some(u) = prev["items"].as_array().and_then(|a| a.iter().find(|i| i["id"] == "update")) {
+                        if let Some(slot) = items.iter_mut().find(|i| i["id"] == "update") {
+                            *slot = u.clone();
+                        }
+                    }
+                }
+            }
+        }
+        *last = Some(res.clone());
+    }
+    let ok = res.get("ok").and_then(Value::as_bool).unwrap_or(false);
+    svc.set_hold(if ok { None } else { Some("準備が終わっていません（画面の「準備」で直す）".into()) });
+    update_tray(app, &svc.status());
+    if setup::has_update(&res) && !env.update_noticed.swap(true, Ordering::SeqCst) {
+        let _ = app.notification().builder().title("movie-editer などに更新があります").body("メニューバーの「準備・確認」から更新できます").show();
+    }
+    let _ = app.emit_to("main", "studio://env", &res);
+    res
+}
+
+/// 確かめる（quick なら Firestore・git fetch を飛ばす）
+#[tauri::command]
+async fn env_check(app: AppHandle, quick: bool) -> Result<Value, String> {
+    tauri::async_runtime::spawn_blocking(move || check_env(&app, quick)).await.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn env_last(env: State<'_, Env>) -> Option<Value> {
+    env.last.lock().unwrap().clone()
+}
+
+/// 直す。kind：brew（arg はパッケージ）・clone（arg は置き場所）・setup（arg は shorts setup の項目、extra はその引数）。
+/// 出力は studio://setup-log で 1 行ずつ画面に送る
+#[tauri::command]
+async fn run_fix(app: AppHandle, kind: String, arg: String, extra: Vec<String>) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let svc = app.state::<Svc>();
+        let repo = svc.config().repo;
+        if kind == "clone" && setup::is_repo(&serve::expand_home(&arg)) {
+            // 前に入れたものがある：設定に書くだけ
+        } else {
+            let cmd = setup::fix_command(&kind, &repo, &arg, &extra)?;
+            let h = app.clone();
+            setup::run_streaming(cmd, move |line| {
+                let _ = h.emit_to("main", "studio://setup-log", line);
+            })?;
+        }
+        if kind == "clone" {
+            svc.update_config(|c| c.repo = arg.clone())?;
+        }
+        // 新しいコード・仮想環境にしたら serve を起動し直す
+        if kind == "setup" && matches!(arg.as_str(), "venv" | "update" | "voice" | "config") {
+            svc.restart();
+        }
+        Ok(())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+fn open_external(target: String) -> Result<(), String> {
+    setup::open_external(&target)
+}
+
+/// 「準備」の画面を出す
+fn show_prepare(app: &AppHandle) {
+    show_main(app);
+    let _ = app.emit_to("main", "studio://open-prepare", ());
+}
 
 /// movie-editer のフォルダとポートを決める（保存して、serve を起動し直す）。repo が空なら serve を起動しない
 #[tauri::command]
@@ -190,6 +296,7 @@ struct Tray {
     serve: MenuItem<Wry>,
     watch: MenuItem<Wry>,
     job: MenuItem<Wry>,
+    update: MenuItem<Wry>,
     autostart: CheckMenuItem<Wry>,
     awake: CheckMenuItem<Wry>,
 }
@@ -200,6 +307,8 @@ fn tray_texts(s: &Status) -> (String, String, String, Option<String>) {
         "running" => "serve：動いています".to_string(),
         "external" => "serve：動いています（ほかで起動したもの）".to_string(),
         "starting" => "serve：起動しています…".to_string(),
+        "setup" => "serve：準備が終わっていません".to_string(),
+        "waiting" => format!("serve：{}", s.message),
         "stopped" => "serve：止まっています（エラー）".to_string(),
         _ => "serve：movie-editer のフォルダが未設定".to_string(),
     };
@@ -249,7 +358,19 @@ fn tray_texts(s: &Status) -> (String, String, String, Option<String>) {
 
 fn update_tray(app: &AppHandle, s: &Status) {
     let Some(t) = app.try_state::<Tray>() else { return };
-    let (serve, watch, job, title) = tray_texts(s);
+    let (serve, watch, job, mut title) = tray_texts(s);
+    let (not_ready, update) = app.try_state::<Env>().map(|e| e.flags()).unwrap_or((false, false));
+    if title.is_none() {
+        title = if not_ready {
+            Some("要準備".to_string())
+        } else if update {
+            Some("更新あり".to_string())
+        } else {
+            None
+        };
+    }
+    let _ = t.update.set_text(if update { "movie-editer などに更新があります…" } else { "更新：最新です（または確かめていません）" });
+    let _ = t.update.set_enabled(update);
     let _ = t.serve.set_text(serve.clone());
     let _ = t.watch.set_text(watch.clone());
     let _ = t.job.set_text(job);
@@ -262,6 +383,8 @@ fn build_tray(app: &AppHandle) -> tauri::Result<Tray> {
     let watch = MenuItem::with_id(app, "st-watch", "ビューアの依頼：—", false, None::<&str>)?;
     let job = MenuItem::with_id(app, "st-job", "処理中の依頼はありません", false, None::<&str>)?;
     let open = MenuItem::with_id(app, "open", "画面を開く", true, None::<&str>)?;
+    let prepare = MenuItem::with_id(app, "prepare", "準備・確認…", true, None::<&str>)?;
+    let update = MenuItem::with_id(app, "update", "更新：確かめていません", false, None::<&str>)?;
     let restart = MenuItem::with_id(app, "restart", "serve を再起動", true, None::<&str>)?;
     let log = MenuItem::with_id(app, "log", "serve の記録を開く", true, None::<&str>)?;
     let on_login = app.autolaunch().is_enabled().unwrap_or(false);
@@ -270,7 +393,7 @@ fn build_tray(app: &AppHandle) -> tauri::Result<Tray> {
     let awake = CheckMenuItem::with_id(app, "awake", "Mac をスリープさせない（画面は消える）", true, keep, None::<&str>)?;
     let quit = MenuItem::with_id(app, "quit", "終了", true, None::<&str>)?;
     let sep = || PredefinedMenuItem::separator(app);
-    let menu = Menu::with_items(app, &[&serve, &watch, &job, &sep()?, &open, &restart, &log, &sep()?, &autostart, &awake, &sep()?, &quit])?;
+    let menu = Menu::with_items(app, &[&serve, &watch, &job, &sep()?, &open, &prepare, &update, &restart, &log, &sep()?, &autostart, &awake, &sep()?, &quit])?;
     let mut b = TrayIconBuilder::with_id("main").menu(&menu).tooltip(APP_NAME).show_menu_on_left_click(true);
     if let Some(icon) = app.default_window_icon() {
         b = b.icon(icon.clone());
@@ -278,6 +401,7 @@ fn build_tray(app: &AppHandle) -> tauri::Result<Tray> {
     let icon = b
         .on_menu_event(|app, e| match e.id.as_ref() {
             "open" => show_main(app),
+            "prepare" | "update" => show_prepare(app),
             "restart" => {
                 let app = app.clone();
                 std::thread::spawn(move || {
@@ -322,7 +446,7 @@ fn build_tray(app: &AppHandle) -> tauri::Result<Tray> {
             _ => {}
         })
         .build(app)?;
-    Ok(Tray { icon, serve, watch, job, autostart, awake })
+    Ok(Tray { icon, serve, watch, job, update, autostart, awake })
 }
 
 /// 思わぬエラーを書く記録の場所
@@ -399,6 +523,7 @@ pub fn run() {
         .manage(check)
         .manage(KeepAwake::default())
         .manage(Quitting(AtomicBool::new(false)))
+        .manage(Env::default())
         .setup(move |app| {
             let h = app.handle().clone();
             let cfg_path = h.path().app_config_dir().unwrap_or_else(|_| std::env::temp_dir()).join("service.json");
@@ -430,12 +555,31 @@ pub fn run() {
                 let (title, body) = service::job_message(job);
                 let _ = h3.notification().builder().title(title).body(body).show();
             });
+            let h4 = h.clone();
+            svc.on_notice(move |title, body| {
+                let _ = h4.notification().builder().title(title).body(body).show();
+            });
+            // 確かめ終わるまで serve を起動しない（.venv が無いのに起動して何度も落ちないように）
+            svc.set_hold(Some("起動時の確認をしています".into()));
             svc.spawn();
             if !hidden {
                 show_main(&h);
             } else {
                 hide_main(&h);
             }
+            let h5 = h.clone();
+            std::thread::spawn(move || {
+                let res = check_env(&h5, true);
+                if res.get("ok").and_then(Value::as_bool) != Some(true) {
+                    show_prepare(&h5); // ログイン時の起動でも、必須が足りなければ画面を出す
+                }
+                // 少し後と 1 日 1 回、裏で詳しく確かめる（Firestore・git fetch。更新があれば知らせる）
+                std::thread::sleep(Duration::from_secs(20));
+                loop {
+                    check_env(&h5, false);
+                    std::thread::sleep(Duration::from_secs(24 * 3600));
+                }
+            });
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -449,6 +593,10 @@ pub fn run() {
             hide_window,
             quit_app,
             write_log,
+            env_check,
+            env_last,
+            run_fix,
+            open_external,
             self_check_target,
             self_check_done
         ])

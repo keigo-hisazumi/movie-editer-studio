@@ -9,12 +9,24 @@ import { open as openDialog } from '@tauri-apps/plugin-dialog';
 import { Api, ApiError, localPort, type VideoSummary } from '../lib/api';
 import { esc } from '../lib/fmt';
 import { listen } from '@tauri-apps/api/event';
-import { inTauri, restartServe, serveLog, serviceConfig, serviceStatus, setService, type ServiceStatus } from '../lib/native';
+import { inTauri, restartServe, serveLog, serviceConfig, serviceStatus, setService, type EnvResult, type ServiceStatus } from '../lib/native';
 import { loadSettings, saveSettings } from '../lib/settings';
 
 export interface HomeHost {
   api: Api;
   openTopic(name: string, topic: number): void;
+  /** 「準備」の画面を開く */
+  openPrepare(): void;
+}
+
+/** 起動時の確かめの結果から、一覧の上に出す知らせ（無ければ null） */
+export function envNotice(r: EnvResult | null): string | null {
+  if (!r) return null;
+  if (!r.ok) return '準備で足りないものがあります（直すまで serve は起動しません）';
+  if (r.items.some((i) => i.id === 'update' && i.status === 'warn' && i.fix?.setup === 'update')) return 'movie-editer などに更新があります';
+  const opt = r.items.filter((i) => !i.required && i.id !== 'update' && i.status !== 'ok' && i.status !== 'skip');
+  if (opt.length) return `準備で足りないものがあります（任意：${opt.map((i) => i.title).join('・')}）`;
+  return null;
 }
 
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
@@ -33,6 +45,8 @@ export async function ensureServe(api: Api, repo: string): Promise<string | null
     if (await api.alive()) return null;
     const st = await serviceStatus().catch(() => null);
     if (st?.mode === 'stopped') return `serve が起動しませんでした：${st.message}`;
+    if (st?.mode === 'waiting') return st.message;
+    if (st?.mode === 'setup' && !st.message.includes('確認をしています')) return `${st.message}。メニューバーの「準備・確認…」から直せます`;
     await sleep(250);
   }
   const log = await serveLog().catch(() => '');
@@ -46,6 +60,8 @@ export function serviceLine(s: ServiceStatus | null): string {
     running: '常駐：serve 動作中',
     external: 'serve：ほかで起動したものを使用中',
     starting: '常駐：serve を起動しています…',
+    setup: '常駐：準備が終わっていないので serve を起動していません',
+    waiting: `常駐：${esc(s.message)}`,
     stopped: '常駐：serve が止まっています',
     off: '',
   };
@@ -80,6 +96,7 @@ export class Home {
         <label>movie-editer のフォルダ</label>
         <div class="row"><input name="repo" spellcheck="false" placeholder="この PC で serve を起動するときだけ（例 ~/movie-editer）"><button type="button" class="pick">選ぶ…</button></div>
       </form>
+      <div class="notice" hidden><span class="text"></span><button type="button" class="open-prepare">準備を開く</button></div>
       <div class="status"></div>
       <div class="service"><span class="line"></span><button type="button" class="restart" hidden>serve を再起動</button></div>
       <div class="topics" tabindex="0"></div>
@@ -93,10 +110,12 @@ export class Home {
     this.url.value = s.serveUrl;
     this.repo.value = s.repo;
     this.service.querySelector('.restart')!.addEventListener('click', () => void this.restart());
+    this.el.querySelector('.open-prepare')!.addEventListener('click', () => this.host.openPrepare());
     if (inTauri()) {
       // 常駐の様子が変わるたびにアプリが知らせる。前に保存したフォルダは常駐の設定にもある
       void listen<ServiceStatus>('studio://status', (e) => this.showService(e.payload));
       void serviceStatus().then((st) => this.showService(st));
+      void listen<EnvResult>('studio://env', (e) => this.showEnv(e.payload));
       if (!s.repo) void serviceConfig().then((c) => {
         if (c?.repo && !this.repo.value) this.repo.value = c.repo;
       });
@@ -117,6 +136,15 @@ export class Home {
     if (!inTauri()) return;
     const d = await openDialog({ directory: true, title: 'movie-editer のフォルダ', defaultPath: this.repo.value || undefined });
     if (typeof d === 'string') this.repo.value = d;
+  }
+
+  /** 起動時の確かめの結果の知らせ（足りないもの・更新） */
+  showEnv(r: EnvResult | null): void {
+    const text = envNotice(r);
+    const el = this.el.querySelector<HTMLElement>('.notice')!;
+    el.hidden = !text;
+    el.classList.toggle('error', !!r && !r.ok);
+    el.querySelector('.text')!.textContent = text ?? '';
   }
 
   showService(s: ServiceStatus | null): void {
@@ -146,7 +174,12 @@ export class Home {
 
   async reload(): Promise<void> {
     const url = this.url.value.trim() || loadSettings().serveUrl;
-    const repo = this.repo.value.trim();
+    let repo = this.repo.value.trim();
+    if (!repo && inTauri()) {
+      // 「準備」で入れた movie-editer は常駐の設定にある（空のまま伝えると serve を止めてしまう）
+      repo = (await serviceConfig().catch(() => null))?.repo ?? '';
+      this.repo.value = repo;
+    }
     saveSettings({ serveUrl: url, repo });
     this.host.api = new Api(url);
     this.setStatus('つないでいます…');

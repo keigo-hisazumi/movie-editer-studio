@@ -7,11 +7,12 @@ import './style.css';
 import { Editor } from './editor/editor';
 import { Api, ApiError, type Peaks } from './lib/api';
 import { listen } from '@tauri-apps/api/event';
-import { hideWindow, inTauri, quitApp, selfCheckTarget, writeLog } from './lib/native';
+import { envCheck, envLast, hideWindow, inTauri, quitApp, selfCheckTarget, writeLog, type EnvResult } from './lib/native';
 import { loadSettings } from './lib/settings';
 import { runSelfCheck } from './selfcheck';
 import { domDialogs } from './ui/dialogs';
 import { Home } from './ui/home';
+import { Prepare } from './ui/prepare';
 
 const APP = 'movie-editer studio';
 
@@ -32,12 +33,33 @@ class App {
   api = new Api(loadSettings().serveUrl);
   editor: Editor | null = null;
   readonly home: Home;
+  readonly prepare: Prepare;
   private readonly root: HTMLElement;
 
   constructor(root: HTMLElement) {
     this.root = root;
     this.home = new Home(this);
-    root.append(this.home.el);
+    this.prepare = new Prepare({ done: () => void this.leavePrepare() });
+    this.prepare.el.hidden = true;
+    root.append(this.home.el, this.prepare.el);
+  }
+
+  /** 「準備」の画面にする（編集中なら保存していない変更を聞いてから） */
+  async openPrepare(r: EnvResult | null = null): Promise<void> {
+    if (!(await this.confirmLeave())) return;
+    this.closeEditor();
+    this.home.el.hidden = true;
+    this.prepare.el.hidden = false;
+    this.setTitle(`準備 — ${APP}`);
+    if (r) this.prepare.show(r);
+    else await this.prepare.check(true);
+  }
+
+  private async leavePrepare(): Promise<void> {
+    this.prepare.el.hidden = true;
+    this.showHome();
+    this.home.showEnv(await envLast().catch(() => null));
+    await this.home.reload();
   }
 
   private setTitle(t: string): void {
@@ -91,6 +113,7 @@ class App {
     if (!(await this.confirmLeave())) return;
     this.closeEditor();
     this.setTitle(APP);
+    this.prepare.el.hidden = true;
     this.home.el.hidden = false;
     await this.home.reload();
   }
@@ -98,6 +121,7 @@ class App {
   /** 一覧の画面にする（閉じた画面を次に開いたとき一覧から始まるように） */
   showHome(): void {
     this.setTitle(APP);
+    this.prepare.el.hidden = true;
     this.home.el.hidden = false;
   }
 
@@ -105,6 +129,22 @@ class App {
     this.editor?.destroy();
     this.editor = null;
   }
+}
+
+/** 起動時の確かめの結果（まだならアプリが確かめ終わるまで待つ。60 秒たっても無ければ自分で確かめる） */
+async function firstEnv(): Promise<EnvResult | null> {
+  const last = await envLast().catch(() => null);
+  if (last) return last;
+  return new Promise((resolve) => {
+    let done = false;
+    const finish = (r: EnvResult | null): void => {
+      if (done) return;
+      done = true;
+      resolve(r);
+    };
+    void listen<EnvResult>('studio://env', (e) => finish(e.payload));
+    setTimeout(() => void envCheck(true).then(finish, () => finish(null)), 60_000);
+  });
 }
 
 async function main(): Promise<void> {
@@ -133,6 +173,15 @@ async function main(): Promise<void> {
       app.closeEditor();
       await quitApp();
     });
+    // メニューバーの「準備・確認…」・起動時の確かめで必須が足りないとき
+    void listen('studio://open-prepare', () => void envLast().then((r) => app.openPrepare(r)));
+    // 起動時の確かめ（アプリが起動してすぐ始める）の結果を待ち、必須が足りなければ「準備」から始める
+    const r = await firstEnv();
+    app.home.showEnv(r);
+    if (r && !r.ok) {
+      await app.openPrepare(r);
+      return;
+    }
   }
   await app.home.reload();
 }

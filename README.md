@@ -9,6 +9,12 @@ movie-editer の AI が作ったカットと字幕を、Filmora を使わずに�
   - serve が落ちたら起動し直す（1 分に 4 回落ちたら止めて知らせる）。movie-editer を `git pull` した後は、画面・メニューの「serve を再起動」で新しいコードになる
   - 常駐している間は Mac をスリープさせない（画面は消える。メニューの「Mac をスリープさせない」で切り替え）。外出先からビューアで頼んだ依頼も受け取れる
   - 依頼（トピック・カット・学習など）が終わったら通知を出す
+  - 元動画・出力のある外付けのドライブ（`/Volumes/…`）がまだつながっていなければ、つながるまで待ってから serve を起動する（5 分たってもつながらなければ知らせる）
+- **起動のたびに環境を確かめ、足りないものは「準備」の画面で直す**（Mac）
+  - studio 自身が Homebrew・git・Python 3.12・Node.js・movie-editer のフォルダを、movie-editer があればその `shorts doctor --json` を確かめる
+  - 必須が足りなければ serve を起動せず「準備」の画面を出す（ログイン時の起動でも）。項目ごとのボタンで直す：Homebrew で入れる・movie-editer を `~/Developer/movie-editer` に入れる・`shorts setup <項目>`・フォルダやファイルを選ぶ・手でやること（Homebrew の導入・GitHub と Claude Code のログイン・フルディスクアクセスなど）のやり方
+  - 起動の少し後と 1 日 1 回、裏で詳しく確かめ（Firestore・`git fetch`）、movie-editer などに更新があればメニューバーと通知で知らせる。「準備」の「更新する」で `shorts setup update` して serve を起動し直す
+  - メニューバーの「準備・確認…」からいつでも開ける
   - 終わらせるのはメニューの「終了」か ⌘Q（依頼の処理中なら聞く）。ターミナルで起動した serve がすでに動いていれば、それを使う
 - movie-editer の `shorts serve` につなぎ、動画ごとのトピックの一覧から開く
 - 元動画を見ながら、ショート（外した所を飛ばす）と元動画（そのまま）の 2 通りで再生する。ショートは編集ソフトと同じく区間の切れ目で止まらずにつなぐ（音はトピックの区間の音声を先に読んで切れ目ぴったりに並べて鳴らし、映像は 2 つの動画を入れ替える。音声は serve の `/audio` から。前の serve には無いので、そのときは動画の音で再生する）
@@ -31,6 +37,7 @@ GitHub の Releases の「[最新版](https://github.com/keigo-hisazumi/movie-ed
 
 1. movie-editer でトピックのカットを作る（`/cut`。波形も作られる）。アプリは元動画（`topic_XX/cut.json` の場所）をそのまま再生する
 2. アプリを開き、つなぐ serve を設定する
+   - 新しい Mac：アプリを `/Applications` に入れて開くと「準備」の画面が出る。上から順に直す（「足りないものをすべて直す」で自動で直せるものをまとめて直す）
    - Mac（movie-editer と同じ PC）：「movie-editer のフォルダ」を選ぶ。アプリが serve を起動して見張り続ける（ターミナルで起動した serve が動いていればそれを使う）。serve の出力は `~/Library/Logs/movie-editer studio/serve.log`（メニューの「serve の記録を開く」）
    - Windows など別の PC：Mac で `.venv/bin/python -m shorts serve --lan` を起動し、そのとき出る URL（例 `http://<名前>.local:8765`）を「serve の URL」に入れる
 3. トピックをダブルクリックで開いて直し、保存する（`topic_XX/edit.json` の新しい版になる。前の版は `topic_XX/edits/` に残る。ほかで保存されていたら保存せずに知らせる）
@@ -113,11 +120,13 @@ src/
   lib/api.ts         serve の API
   lib/native.ts      Rust 側に頼むこと
   ui/home.ts         設定とトピックの一覧
+  ui/prepare.ts      「準備」の画面（起動時の確かめの項目と直すボタン）
 src-tauri/
   src/lib.rs         serve への HTTP・メニューバー・画面を隠す・終わる・通知・記録・self-check の入口
   src/serve.rs       serve の起動と停止・出力の記録（serve.log）
   src/service.rs     常駐：serve の見張り（落ちたら起動し直す・/api/status・依頼が終わったか）と設定（service.json）
   src/power.rs       常駐している間 Mac をスリープさせない（IOPMAssertion）
+  src/setup.rs       起動時の確かめ（Homebrew など・shorts doctor）と直し（brew・clone・shorts setup）・外付けのドライブ待ち
   src/selfcheck.rs   self-check の HTTP サーバー（Range 対応）
   tauri.conf.json    アプリの設定（ウィンドウ・CSP・書き出し）
 tests/               画面のテスト（serve と再生は偽物に差し替える）

@@ -566,3 +566,130 @@ table.caps {
   gap: 8px;
   margin-top: 12px;
 }
+
+/* ---------------------------------------------------------------- 準備 */
+
+.notice {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  padding: 6px 10px;
+  border: 1px solid var(--warn);
+  border-radius: 6px;
+  color: var(--warn);
+}
+
+.notice.error {
+  border-color: var(--error);
+  color: var(--error);
+}
+
+.prepare {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  height: 100%;
+  padding: 14px;
+  overflow: auto;
+}
+
+.prepare h2 {
+  margin: 0;
+  font-size: 16px;
+}
+
+.prepare h3 {
+  margin: 10px 0 4px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.prepare .actions {
+  display: flex;
+  gap: 8px;
+}
+
+.prepare .items {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 4px 12px 10px;
+}
+
+.prepare .item {
+  display: grid;
+  grid-template-columns: 18px 220px 1fr max-content;
+  gap: 4px 10px;
+  align-items: start;
+  padding: 5px 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.prepare .item:last-child {
+  border-bottom: none;
+}
+
+.prepare .item .mark {
+  font-weight: bold;
+}
+
+.prepare .item.ok .mark {
+  color: #5cc98a;
+}
+
+.prepare .item.missing .mark,
+.prepare .item.error .mark {
+  color: var(--error);
+}
+
+.prepare .item.warn .mark {
+  color: var(--warn);
+}
+
+.prepare .item .detail {
+  color: var(--muted);
+  white-space: pre-wrap;
+  user-select: text;
+}
+
+.prepare .item .help {
+  grid-column: 2 / -1;
+  background: var(--panel2);
+  border-radius: 5px;
+  padding: 6px 10px;
+}
+
+.prepare .item .help p {
+  margin: 0 0 6px;
+}
+
+.prepare .help .cmd,
+.prepare .help .btns {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  margin-bottom: 6px;
+}
+
+.prepare .help code {
+  flex: 1;
+  user-select: all;
+  background: #141518;
+  padding: 4px 6px;
+  border-radius: 4px;
+  overflow-x: auto;
+  white-space: nowrap;
+}
+
+.prepare .log {
+  max-height: 220px;
+  overflow: auto;
+  background: #141518;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 8px;
+  margin: 0;
+  font-size: 11px;
+  white-space: pre-wrap;
+  user-select: text;
+}
