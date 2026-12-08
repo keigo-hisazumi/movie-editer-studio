@@ -96,6 +96,9 @@ function mount(opts: { old?: boolean } = {}) {
 const tick = () => new Promise((r) => setTimeout(r, 0));
 
 describe('ビューアの CSS を .vw の中だけにする', () => {
+  it('ダークモードだけ：prefers-color-scheme:dark の中身はいつも使う', () => {
+    expect(scopeCss(':root{--bg:#fff}\n@media (prefers-color-scheme:dark){:root{--bg:#000}}')).toBe('.vw{--bg:#fff}\n.vw{--bg:#000}');
+  });
   it(':root・body は .vw に、ほかは頭に .vw を付ける（@media の中も）', () => {
     const css = '/* x */:root{--a:1}\nbody{margin:0}\na,b>c{color:red}\n@media (max-width:640px){:root{--a:2}td{display:block}}';
     expect(scopeCss(css)).toBe('.vw{--a:1}\n.vw{margin:0}\n.vw a,.vw b>c{color:red}\n@media (max-width:640px){.vw{--a:2}\n.vw td{display:block}}');

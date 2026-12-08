@@ -97,7 +97,7 @@ input {
 .home {
   height: 100%;
   overflow: auto;
-  color-scheme: light dark;
+  color-scheme: dark;
 }
 
 .vw header .user button {
