@@ -18,6 +18,7 @@ import type { Caption, Edge, Keep } from '../lib/timeline';
 import { buildPlan } from '../lib/plan';
 import { validate } from '../lib/validate';
 import { domDialogs, isOpen, type Dialogs } from '../ui/dialogs';
+import { openExternal } from '../lib/native';
 import { VideoPlayer, type Player } from './player';
 import { TrackView, type ClipKind, type Mode } from './track';
 
@@ -45,6 +46,8 @@ export interface EditorOptions {
   premierePollMs?: number;
   /** ショートの依頼（serve の依頼の列）を見に行く間隔（ミリ秒） */
   jobPollMs?: number;
+  /** 作ったショートの Premiere のプロジェクトを開く（既定は OS で開く。Mac だけ） */
+  openFile?: (path: string) => Promise<void>;
 }
 
 const PREMIERE_WAIT_MS = 60_000;
@@ -115,6 +118,7 @@ export class Editor {
     caps: HTMLTableSectionElement;
     save: HTMLButtonElement;
     short: HTMLButtonElement;
+    openShort: HTMLButtonElement;
   };
 
   constructor(
@@ -167,10 +171,11 @@ export class Editor {
           '保存していない変更は先に保存する。Premiere を開いておく。作成済みなら、前に作ったショートのプロジェクトを消して作り直す）',
         () => void this.makeShort(),
       ),
+      openShort: button('ショートを開く', '作ったショートの Premiere のプロジェクト（_short_rNNNN.prproj）を Premiere で開く', () => void this.openShort()),
     };
     this.ui = ui;
     this.shortMade = !!data.short;
-    ui.short.textContent = this.shortLabel();
+    this.showShort();
     ui.pos.append(ui.posSrc, '　', ui.posOut);
     const title = h('span', { className: 'title' }, h('b', { textContent: `${name} topic_${String(topic).padStart(2, '0')}` }), ` ${data.cut?.title ?? ''}`);
     const top = h(
@@ -182,6 +187,7 @@ export class Editor {
       ui.rev,
       button('取り消し', 'Ctrl(⌘)+Z', () => this.doUndo()),
       ui.save,
+      ui.openShort,
       ui.short,
     );
 
@@ -903,9 +909,29 @@ export class Editor {
     return true;
   }
 
-  /** ショートのボタンの文字（作成済みなら作り直す） */
-  private shortLabel(): string {
-    return this.shortMade ? 'ショートを作り直す' : 'ショートを作る';
+  /** ショートのボタン：まだなら「ショートを作る」、作成済みなら「ショートを開く」と赤い「ショートを作り直す」 */
+  private showShort(): void {
+    const { short, openShort } = this.ui;
+    short.textContent = this.shortMade ? 'ショートを作り直す' : 'ショートを作る';
+    short.classList.toggle('danger', this.shortMade);
+    openShort.hidden = !this.shortMade;
+    openShort.disabled = !this.data.short?.project;
+    openShort.title = this.data.short?.project
+      ? `${baseName(this.data.short.project)} を Premiere で開く`
+      : 'Premiere のプロジェクトがまだありません（Filmora 用の XML だけ。作り直すと作られます）';
+  }
+
+  /** 作ったショートの Premiere のプロジェクトを開く */
+  async openShort(): Promise<boolean> {
+    const path = this.data.short?.project;
+    if (!path) return false;
+    try {
+      await (this.opts.openFile ?? openExternal)(path);
+      return true;
+    } catch (e) {
+      await this.dialogs.warn('ショートを開けませんでした', `${baseName(path)}\n${e instanceof Error ? e.message : String(e)}`);
+      return false;
+    }
   }
 
   /** 保存した版から、ショートを Premiere のプロジェクトとして作る（serve がショートを作り、Premiere のパネルがプロジェクトにする）。
@@ -951,7 +977,7 @@ export class Editor {
     } finally {
       document.body.classList.remove('busy');
       this.ui.short.disabled = false;
-      this.ui.short.textContent = this.shortLabel();
+      this.showShort();
     }
     const files = (out.files ?? []).map((f) => `・${f}`).join('\n');
     const where = `場所：${out.dir ?? ''}`;
@@ -999,7 +1025,6 @@ export class Editor {
   private async waitPremiere(first: PremiereJob): Promise<PremiereJob> {
     const wait = this.opts.premiereWaitMs ?? PREMIERE_WAIT_MS;
     const every = this.opts.premierePollMs ?? PREMIERE_POLL_MS;
-    const label = this.ui.short.textContent;
     let job = first;
     this.ui.short.disabled = true;
     this.ui.short.textContent = 'Premiere で作成中…';
@@ -1015,7 +1040,7 @@ export class Editor {
       }
     } finally {
       this.ui.short.disabled = false;
-      this.ui.short.textContent = label;
+      this.showShort();
     }
     return job;
   }
