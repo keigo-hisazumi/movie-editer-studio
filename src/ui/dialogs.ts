@@ -12,6 +12,8 @@ export interface Dialogs {
   error(title: string, msg: string, detail?: string): Promise<void>;
   /** 保存していない変更があるとき：保存する・保存しない・やめる */
   askSave(): Promise<SaveAnswer>;
+  /** 進めてよいか確かめる（ok のボタンで true、キャンセルで false） */
+  confirm(title: string, msg: string, ok: string): Promise<boolean>;
 }
 
 export const isOpen = (): boolean => document.querySelector('.modal-back') !== null;
@@ -79,5 +81,16 @@ export const domDialogs: Dialogs = {
         { label: '保存', value: 'save', primary: true },
       ],
       'cancel',
+    ),
+  confirm: (title, msg, ok) =>
+    open<boolean>(
+      'warn',
+      title,
+      msg,
+      [
+        { label: 'キャンセル', value: false },
+        { label: ok, value: true, primary: true },
+      ],
+      false,
     ),
 };

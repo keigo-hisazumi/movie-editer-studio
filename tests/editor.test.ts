@@ -308,9 +308,55 @@ test('「ショートを作る」：保存してからショートを作り、�
   expect([kind, title]).toEqual(['info', 'Premiere のプロジェクトを作りました']);
   expect(msg).toContain('41.3 秒');
   expect(msg).toContain('short_r0002.prproj');
-  const btn = [...e.el.querySelectorAll('button')].find((b) => b.title.includes('.prproj'))!;
+  const btn = [...e.el.querySelectorAll('button')].find((b) => b.title.includes('overlay.prproj'))!;
   expect(btn.disabled).toBe(false);
-  expect(btn.textContent).toBe('ショートを作る');
+  expect(btn.textContent).toBe('ショートを作り直す'); // 作ったので、次からは作り直す
+  expect(dialogs.shown.some(([k]) => k === 'confirm')).toBe(false); // 初めて作るときは確かめない
+});
+
+test('作成済みなら「ショートを開く」と赤い「ショートを作り直す」を出し、作り直す前に確かめる', async () => {
+  const fake = new FakeServe();
+  fake.premiere = ['done'];
+  const dialogs = new FakeDialogs();
+  const opened: string[] = [];
+  const project = '/out/20261017/topic_02/20261017_topic_02_short_r0001.prproj';
+  const topic = { ...structuredClone(TOPIC), short: { revision: 1, project } };
+  const e = new Editor(fake.api(), '20261017', 2, topic, { fps: 30, peaks: new Array(900).fill(100) }, {
+    player: new FakePlayer(), dialogs, premierePollMs: 1, premiereWaitMs: 50, openFile: async (p) => void opened.push(p),
+  });
+  const buttons = [...e.el.querySelectorAll('button')];
+  const remake = buttons.find((b) => b.title.includes('overlay.prproj'))!;
+  const open = buttons.find((b) => b.textContent === 'ショートを開く')!;
+  expect(remake.textContent).toBe('ショートを作り直す');
+  expect(remake.classList.contains('danger')).toBe(true);
+  expect(open.hidden).toBe(false);
+  expect(open.disabled).toBe(false);
+  open.click();
+  await new Promise((r) => setTimeout(r, 0));
+  expect(opened).toEqual([project]);
+  dialogs.ok = false;
+  expect(await e.makeShort()).toBe(false);
+  expect(fake.shorts).toEqual([]);
+  expect(dialogs.shown.at(-1)![0]).toBe('confirm');
+  expect(dialogs.shown.at(-1)![2]).toContain('20261017_topic_02_short_r0001.prproj');
+  dialogs.ok = true;
+  expect(await e.makeShort()).toBe(true);
+  expect(fake.shorts).toEqual([1]);
+  expect(remake.textContent).toBe('ショートを作り直す');
+  e.destroy();
+});
+
+test('まだ作っていなければ「ショートを作る」だけを出し、開けなかったら知らせる', async () => {
+  const { e, dialogs } = make();
+  const buttons = [...e.el.querySelectorAll('button')];
+  const make1 = buttons.find((b) => b.title.includes('overlay.prproj'))!;
+  expect(make1.textContent).toBe('ショートを作る');
+  expect(make1.classList.contains('danger')).toBe(false);
+  expect(buttons.find((b) => b.textContent === 'ショートを開く')!.hidden).toBe(true);
+  e.data.short = { revision: 1, project: '/x/a_short_r0001.prproj' };
+  // 既定は OS で開く（テストでは Tauri が無いので失敗する）→ 知らせる
+  expect(await e.openShort()).toBe(false);
+  expect(dialogs.shown.at(-1)!.slice(0, 2)).toEqual(['warn', 'ショートを開けませんでした']);
 });
 
 test('「ショートを作る」：効果音・画像を決める間は serve の依頼になり、終わるのを待ってから Premiere を待つ', async () => {

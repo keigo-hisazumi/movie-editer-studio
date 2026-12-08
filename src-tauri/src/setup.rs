@@ -367,6 +367,12 @@ pub fn missing_volume(repo: &Path) -> Option<String> {
 }
 
 /// 外部のもの（ターミナル・フルディスクアクセスの設定・URL）を開く
+/// 開いてよい Premiere のプロジェクトか（絶対パスで、.prproj のファイルがある）
+fn is_project(t: &str) -> bool {
+    let p = std::path::Path::new(t);
+    p.is_absolute() && p.extension().is_some_and(|e| e == "prproj") && p.is_file()
+}
+
 pub fn open_external(target: &str) -> Result<(), String> {
     if !cfg!(target_os = "macos") {
         return Err("Mac だけで使えます".into());
@@ -376,6 +382,8 @@ pub fn open_external(target: &str) -> Result<(), String> {
         "terminal" => c.args(["-a", "Terminal"]),
         "fda" => c.arg("x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles"),
         t if t.starts_with("https://") => c.arg(t),
+        // 作ったショートの Premiere のプロジェクト（studio の「ショートを開く」）。ほかのファイルは開かない
+        t if is_project(t) => c.arg(t),
         t => return Err(format!("開けません：{t}")),
     };
     c.spawn().map(|_| ()).map_err(|e| e.to_string())
@@ -383,6 +391,19 @@ pub fn open_external(target: &str) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn opens_only_existing_projects() {
+        let d = std::env::temp_dir().join("me-studio-open-test");
+        std::fs::create_dir_all(&d).unwrap();
+        let prproj = d.join("a_topic_02_short_r0001.prproj");
+        std::fs::write(&prproj, "x").unwrap();
+        std::fs::write(d.join("a.sh"), "x").unwrap();
+        assert!(super::is_project(prproj.to_str().unwrap()));
+        assert!(!super::is_project(d.join("a.sh").to_str().unwrap()));
+        assert!(!super::is_project(d.join("none.prproj").to_str().unwrap()));
+        assert!(!super::is_project("a_topic_02_short_r0001.prproj"));
+    }
+
     use super::*;
 
     #[test]

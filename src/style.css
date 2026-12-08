@@ -70,6 +70,17 @@ button.primary {
   color: #fff;
 }
 
+/* 取り返しのつかない操作（作成済みのショートを消して作り直すなど）。押すと確かめる */
+button.danger {
+  background: #c62828;
+  border-color: #c62828;
+  color: #fff;
+}
+
+button.danger:hover:not(:disabled) {
+  background: #e53935;
+}
+
 input {
   font: inherit;
   color: var(--text);
