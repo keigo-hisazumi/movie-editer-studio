@@ -178,4 +178,10 @@ export class FakeDialogs implements Dialogs {
   async askSave() {
     return this.answer;
   }
+  /** confirm の答え */
+  ok = true;
+  async confirm(title: string, msg: string) {
+    this.shown.push(['confirm', title, msg]);
+    return this.ok;
+  }
 }

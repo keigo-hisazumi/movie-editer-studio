@@ -59,6 +59,8 @@ export interface TopicData {
   media: { video: string | null; audio?: string | null; 'proxy.mp4': string | null; 'peaks.json': string | null };
   /** Premiere のプロジェクトの依頼（前の serve には無い） */
   premiere?: PremiereJob | null;
+  /** 作成済みのショート（いちばん新しい版の Premiere のプロジェクト。Filmora 用の XML だけなら revision・project は null）。無ければ null（前の serve には無い） */
+  short?: { revision: number | null; project: string | null } | null;
 }
 
 export interface Peaks {

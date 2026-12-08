@@ -310,7 +310,28 @@ test('「ショートを作る」：保存してからショートを作り、�
   expect(msg).toContain('short_r0002.prproj');
   const btn = [...e.el.querySelectorAll('button')].find((b) => b.title.includes('.prproj'))!;
   expect(btn.disabled).toBe(false);
-  expect(btn.textContent).toBe('ショートを作る');
+  expect(btn.textContent).toBe('ショートを作り直す'); // 作ったので、次からは作り直す
+  expect(dialogs.shown.some(([k]) => k === 'confirm')).toBe(false); // 初めて作るときは確かめない
+});
+
+test('「ショートを作り直す」：作成済みなら確かめてから作り直し、キャンセルなら作らない', async () => {
+  const fake = new FakeServe();
+  fake.premiere = ['done'];
+  const dialogs = new FakeDialogs();
+  const topic = { ...structuredClone(TOPIC), short: { revision: 1, project: '/out/20261017/topic_02/20261017_topic_02_short_r0001.prproj' } };
+  const e = new Editor(fake.api(), '20261017', 2, topic, { fps: 30, peaks: new Array(900).fill(100) }, { player: new FakePlayer(), dialogs, premierePollMs: 1, premiereWaitMs: 50 });
+  const btn = [...e.el.querySelectorAll('button')].find((b) => b.title.includes('.prproj'))!;
+  expect(btn.textContent).toBe('ショートを作り直す');
+  dialogs.ok = false;
+  expect(await e.makeShort()).toBe(false);
+  expect(fake.shorts).toEqual([]);
+  expect(dialogs.shown.at(-1)![0]).toBe('confirm');
+  expect(dialogs.shown.at(-1)![2]).toContain('20261017_topic_02_short_r0001.prproj');
+  dialogs.ok = true;
+  expect(await e.makeShort()).toBe(true);
+  expect(fake.shorts).toEqual([1]);
+  expect(btn.textContent).toBe('ショートを作り直す');
+  e.destroy();
 });
 
 test('「ショートを作る」：効果音・画像を決める間は serve の依頼になり、終わるのを待ってから Premiere を待つ', async () => {
