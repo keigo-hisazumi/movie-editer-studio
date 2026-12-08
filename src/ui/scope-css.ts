@@ -3,6 +3,7 @@
  * ビューアの CSS は :root・body・タグ名に直接書いてあるので、そのまま読むと編集画面・準備の画面まで変わってしまう。
  * - :root・html・body → .vw
  * - ほかのセレクタ → 頭に .vw を付ける（@media の中も）
+ * - 暗い画面だけにする（studio はダークモードだけ）：@media (prefers-color-scheme:dark) の中身は Mac の設定によらず使う
  */
 export function scopeCss(css: string, scope = '.vw'): string {
   const src = css.replace(/\/\*[\s\S]*?\*\//g, '');
@@ -21,7 +22,9 @@ export function scopeCss(css: string, scope = '.vw'): string {
         else if (src[j] === '}') depth--;
         j++;
       }
-      out.push(`${prelude}{${scopeCss(src.slice(open + 1, j - 1), scope)}}`);
+      const inner = scopeCss(src.slice(open + 1, j - 1), scope);
+      if (/prefers-color-scheme\s*:\s*dark/.test(prelude)) out.push(inner);
+      else if (!/prefers-color-scheme\s*:\s*light/.test(prelude)) out.push(`${prelude}{${inner}}`);
       i = j;
       continue;
     }
