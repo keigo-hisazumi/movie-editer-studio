@@ -118,6 +118,13 @@ pub fn newly_finished(prev: &Option<String>, api: &Value) -> Option<Value> {
     Some(last.clone())
 }
 
+/// serve（movie-editer の shorts/notify.py）がこの依頼の通知を自分で出すか（`GET /api/status` の `notify`）。
+/// 前の serve は `notify` を返さないので、そのときは studio が出す
+pub fn serve_notifies(api: &Value, job: &Value) -> bool {
+    let key = if job.get("status").and_then(Value::as_str) == Some("error") { "error" } else { "done" };
+    api.get("notify").and_then(|n| n.get(key)).and_then(Value::as_bool).unwrap_or(false)
+}
+
 pub fn job_key(job: &Value) -> String {
     format!(
         "{}:{}",
@@ -372,8 +379,8 @@ impl Service {
             if let Some(a) = api.as_ref().filter(|a| !a.is_null()) {
                 if let Some(job) = newly_finished(&last_job, a) {
                     let key = job_key(&job);
-                    // 起動して最初に見たものは前の依頼なので知らせない
-                    if !first_api {
+                    // 起動して最初に見たものは前の依頼なので知らせない。serve が自分で通知を出すものも出さない
+                    if !first_api && !serve_notifies(a, &job) {
                         if let Some(f) = self.on_job.lock().unwrap().as_ref() {
                             f(&job);
                         }
@@ -461,6 +468,9 @@ mod tests {
         assert!(newly_finished(&Some(job_key(&job)), &api).is_none());
         assert_eq!(job_message(&job).0, "20261017 のカット（3・5）ができました");
         let err = json!({"id": "b", "action": "topics", "video": "x.mp4", "status": "error", "error": "失敗した\n詳しく"});
+        assert!(!serve_notifies(&json!({}), &err));
+        assert!(serve_notifies(&json!({"notify": {"done": false, "error": true}}), &err));
+        assert!(!serve_notifies(&json!({"notify": {"done": false, "error": true}}), &api["jobs"]["last"]));
         assert_eq!(job_message(&err), ("x のトピックが失敗しました".to_string(), "失敗した".to_string()));
     }
 }
