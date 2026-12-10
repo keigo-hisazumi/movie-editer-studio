@@ -42,12 +42,22 @@ jobs:
     name: アプリ側（Rust）の Lint・テスト
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    env:
+      # デバッグ情報を作らない（CI では使わず、コンパイル・リンクとキャッシュが軽くなる）
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_TERM_COLOR: always
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Tauri が使うライブラリ（Linux の WebView）
         run: sudo apt-get update -q && sudo apt-get install -y -q libwebkit2gtk-4.1-dev libsoup-3.0-dev librsvg2-dev libayatana-appindicator3-dev
+      # 依存のクレート（tauri など）のコンパイル結果を残し、次から使い回す（毎回ゼロからコンパイルしない）
+      # 保存は main への push のときだけ（PR ごとに保存して容量を食い合わないように。PR は main のものを読む）
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: src-tauri
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Lint（clippy）
         working-directory: src-tauri
         run: cargo clippy --all-targets --locked -- -D warnings
