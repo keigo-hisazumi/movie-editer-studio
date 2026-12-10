@@ -15,6 +15,7 @@
  */
 import { locate, startOf, type Seg } from '../lib/plan';
 import { PlayMeter, type PlayStats } from './meter';
+import { playGrain } from './audioclock';
 
 export interface Player {
   /** 画面に置く要素 */
@@ -41,6 +42,8 @@ export interface Player {
   onEnded: (() => void) | null;
   /** 大きさが分かった・変わった（字幕を重ねる所を合わせ直す） */
   onResize: (() => void) | null;
+  /** つまみ（スクラブ）の音：元動画の sec 秒の所の音を len 秒だけ鳴らす（止めている間だけ） */
+  scrub?(sec: number, len: number): void;
   /** 再生を止めたときの記録（出したコマ・止まって見えた回数など） */
   onStats?: ((s: PlayStats) => void) | null;
 }
@@ -103,6 +106,7 @@ export class VideoPlayer implements Player {
   private buf: AudioBuffer | null = null;
   private bufStart = 0;
   private nodes: AudioScheduledSourceNode[] = [];
+  private grain: AudioScheduledSourceNode | null = null;
   /** 音の出力を止めさせないための無音（止めている間も鳴らしておく） */
   private keepAlive: AudioScheduledSourceNode | null = null;
   /** 音の時計が最後に進んだのを見た時刻（AudioContext の時刻と performance.now()） */
@@ -253,6 +257,10 @@ export class VideoPlayer implements Player {
     this.buf = await this.ctx.decodeAudioData(data);
     this.bufStart = start;
     this.wake();
+  }
+
+  scrub(sec: number, len: number): void {
+    if (this.ctx && this.buf && !this.playing) this.grain = playGrain(this.ctx, this.buf, this.bufStart, sec, len, this.grain);
   }
 
   seek(sec: number): void {

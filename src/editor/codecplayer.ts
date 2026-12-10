@@ -470,6 +470,11 @@ export class CodecPlayer implements Player {
     void this.pump();
   }
 
+  scrub(sec: number, len: number): void {
+    if (this.fallback) this.fallback.scrub(sec, len);
+    else if (!this.playing) this.audio.scrub(sec, len);
+  }
+
   // ---------------------------------------------------------------- 再生
 
   play(plan: Seg[]): void {

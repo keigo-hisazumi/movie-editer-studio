@@ -25,6 +25,25 @@ export function saveSettings(s: Settings): void {
   }
 }
 
+/** つまみ（スクラブ）の音を鳴らすか（Shift+S で切り替え。既定はオン）。この PC だけの設定 */
+const SCRUB_KEY = 'movie-editer-studio:scrub-audio';
+
+export function loadScrubAudio(): boolean {
+  try {
+    return localStorage.getItem(SCRUB_KEY) !== 'off';
+  } catch {
+    return true;
+  }
+}
+
+export function saveScrubAudio(on: boolean): void {
+  try {
+    localStorage.setItem(SCRUB_KEY, on ? 'on' : 'off');
+  } catch {
+    // 書けなければ次も既定
+  }
+}
+
 /** 再生のやり方：標準（<video>）か WebCodecs（試作）。この PC だけの設定 */
 export type PlayerKind = 'video' | 'webcodecs';
 const PLAYER_KEY = 'movie-editer-studio:player';

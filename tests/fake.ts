@@ -150,6 +150,10 @@ export class FakePlayer implements Player {
     this.time = sec;
     this.seeks.push(sec);
   }
+  scrubs: [number, number][] = [];
+  scrub(sec: number, len: number) {
+    this.scrubs.push([sec, len]);
+  }
   setAudio(data: ArrayBuffer | null, start: number) {
     this.audio = [data, start];
     return Promise.resolve();

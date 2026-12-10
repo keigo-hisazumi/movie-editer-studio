@@ -533,3 +533,22 @@ test('再生を止めたら、その再生の記録を 1 行で出す', () => {
   expect(stats.textContent).toContain('止まって見えた 2 回（最長 180 ms）');
   expect(stats.title).toContain('裏の用意が間に合わずシーク 3 回');
 });
+
+test('つまみの音：1 コマずつ動かす・タイムラインで動かすと、その所の音を少し鳴らす（Shift+S で切り替え）', () => {
+  localStorage.removeItem('movie-editer-studio:scrub-audio');
+  const { e, player } = make();
+  e.seek(310);
+  e.step(1);
+  expect(player.scrubs.at(-1)![0]).toBeCloseTo(e.src / 30);
+  expect(player.scrubs.at(-1)![1]).toBeCloseTo(2 / 30);
+  e.seekClick(320);
+  expect(player.scrubs).toHaveLength(2);
+  e.seekClick(320); // 動いていなければ鳴らさない
+  expect(player.scrubs).toHaveLength(2);
+  e.key({ key: 'S', shiftKey: true, ctrlKey: false, metaKey: false });
+  e.step(1);
+  expect(player.scrubs).toHaveLength(2);
+  e.key({ key: 'S', shiftKey: true, ctrlKey: false, metaKey: false });
+  e.step(1);
+  expect(player.scrubs).toHaveLength(3);
+});

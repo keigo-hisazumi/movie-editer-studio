@@ -15,6 +15,39 @@ const FADE = 0.002;
 /** 音の時計がこれだけ進まなければ、止まったとみなす（ミリ秒） */
 const STALL_MS = 120;
 
+/**
+ * つまみ（スクラブ）の音：元動画の sec 秒の所の音を len 秒だけ鳴らす（前に鳴らしたものは止める。filmcraft の Audio During Scrubbing）。
+ * 鳴らしたものを返す（次に止めるため）
+ */
+export function playGrain(
+  ctx: AudioContext,
+  buf: AudioBuffer,
+  bufStart: number,
+  sec: number,
+  len: number,
+  prev: AudioScheduledSourceNode | null,
+): AudioScheduledSourceNode | null {
+  try {
+    prev?.stop();
+  } catch {
+    // もう止まった
+  }
+  const at = sec - bufStart;
+  if (ctx.state !== 'running' || at < 0 || at + len > buf.duration) return null;
+  const src = ctx.createBufferSource();
+  src.buffer = buf;
+  const gain = ctx.createGain();
+  const t = ctx.currentTime + 0.005;
+  const fade = Math.min(0.008, len / 4);
+  gain.gain.setValueAtTime(0, t);
+  gain.gain.linearRampToValueAtTime(1, t + fade);
+  gain.gain.setValueAtTime(1, t + len - fade);
+  gain.gain.linearRampToValueAtTime(0, t + len);
+  src.connect(gain).connect(ctx.destination);
+  src.start(t, at, len);
+  return src;
+}
+
 export class AudioClock {
   private ctx: AudioContext | null = null;
   private buf: AudioBuffer | null = null;
@@ -27,6 +60,7 @@ export class AudioClock {
   private seen = 0;
   private seenAt = 0;
   private stalledAt: { el: number; wall: number } | null = null;
+  private grain: AudioScheduledSourceNode | null = null;
   /** 音が止まったとき（再生の記録に数える） */
   onStall: (() => void) | null = null;
 
@@ -63,6 +97,11 @@ export class AudioClock {
     this.buf = await this.ctx.decodeAudioData(data);
     this.bufStart = start;
     this.wake();
+  }
+
+  /** つまみ（スクラブ）の音 */
+  scrub(sec: number, len: number): void {
+    if (this.ctx && this.buf && this.t0 === null) this.grain = playGrain(this.ctx, this.buf, this.bufStart, sec, len, this.grain);
   }
 
   /** 並びがすべて読んだ音声の中にあるか（無ければ音を鳴らさず、壁の時計で再生する） */

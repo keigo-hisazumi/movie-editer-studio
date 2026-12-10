@@ -22,7 +22,7 @@ import { openExternal } from '../lib/native';
 import { statsDetail, statsLine } from './meter';
 import { VideoPlayer, type Player } from './player';
 import { CodecPlayer } from './codecplayer';
-import { loadPlayerKind, savePlayerKind } from '../lib/settings';
+import { loadPlayerKind, loadScrubAudio, savePlayerKind, saveScrubAudio } from '../lib/settings';
 import { TrackView, type ClipKind, type Mode } from './track';
 
 export const MAX_CHARS = 9; // 字幕 1 行の文字数の目安（movie-editer の subtitle.max_chars_per_line）
@@ -60,7 +60,10 @@ const baseName = (p: string): string => p.split(/[\\/]/).pop() ?? p;
 const HELP =
   'Space 再生・停止／← → 1 フレーム（Shift で 10）／Return 頭へ／B いまの位置で分割／T R 拡大・縮小／Shift+Z 全体／' +
   'クリップをダブルクリック → Delete で消す／[ ] いまの位置を区間の頭・終わりに／I O いまの位置を字幕の頭・終わりに／' +
-  'N 字幕を足す／Tab ショート・元動画';
+  'N 字幕を足す／Tab ショート・元動画／Shift+S つまみの音';
+
+/** つまみ（タイムラインのクリック・ドラッグ）で鳴らす音の長さ（秒）。1 コマずつの移動は 2 コマ分 */
+const SCRUB_SEC = 0.08;
 
 
 function h<K extends keyof HTMLElementTagNameMap>(tag: K, props: Partial<HTMLElementTagNameMap[K]> = {}, ...kids: (Node | string)[]): HTMLElementTagNameMap[K] {
@@ -447,7 +450,14 @@ export class Editor {
 
   seekClick(f: number): void {
     this.pause();
+    const moved = Math.round(f) !== this.src;
     this.seek(f, false, true);
+    if (moved) this.scrubSound(SCRUB_SEC);
+  }
+
+  /** つまみの音（止めている間に位置を動かしたとき、その所の音を少しだけ鳴らす。Shift+S で切り替え） */
+  private scrubSound(len: number): void {
+    if (loadScrubAudio()) this.player.scrub?.(this.src / this.fps, len);
   }
 
   /** ショートの位置で n フレーム動かす（元動画の表示なら元動画で） */
@@ -455,10 +465,12 @@ export class Editor {
     this.pause();
     if (this.mode === 'source') {
       this.seek(this.src + n, false, true);
+      this.scrubSound(2 / this.fps);
       return;
     }
     const out = tl.srcToOut(this.keeps, this.src) ?? this.nearestOut();
     this.seek(tl.outToSrc(this.keeps, Math.max(0, Math.min(tl.totalFrames(this.keeps) - 1, out + n))), false, true);
+    this.scrubSound(2 / this.fps);
   }
 
   /** 外した所にいるとき、次に残る所のショートの位置 */
@@ -886,6 +898,12 @@ export class Editor {
       this.step(k === 'ArrowRight' ? n : -n);
     } else if (k === 'Tab') this.setMode(this.mode === 'short' ? 'source' : 'short');
     else if (lower === 'z' && e.shiftKey) this.timeline.fitAll();
+    else if (lower === 's' && e.shiftKey) {
+      const on = !loadScrubAudio();
+      saveScrubAudio(on);
+      this.setMessage(on ? 'つまみの音：オン（Shift+S で切り替え）' : 'つまみの音：オフ（Shift+S で切り替え）');
+      setTimeout(() => this.message.startsWith('つまみの音') && this.setMessage(''), 2500);
+    }
     else if (k === 'Enter') this.goStart();
     else if (lower === 'b') this.blade();
     else if (k === '[' || k === ']' || k === '「' || k === '」') this.setEdge(k === '[' || k === '「' ? 'start' : 'end');
