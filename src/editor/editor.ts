@@ -168,7 +168,7 @@ export class Editor {
       mode: button('', 'Tab', () => this.setMode(this.mode === 'short' ? 'source' : 'short')),
       engine: button(
         loadPlayerKind() === 'webcodecs' ? '再生：WebCodecs' : '再生：標準',
-        '再生のやり方を切り替える（標準は <video>。WebCodecs は自分でデコードしてためておく試作）。トピックを開き直すと切り替わる',
+        '再生のやり方を切り替える（WebCodecs は自分でデコードしてためておく既定のやり方。標準は <video>）。トピックを開き直すと切り替わる',
         () => this.toggleEngine(),
       ),
       sub: h('div', { className: 'sub' }),
