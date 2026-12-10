@@ -21,6 +21,8 @@ import { domDialogs, isOpen, type Dialogs } from '../ui/dialogs';
 import { openExternal } from '../lib/native';
 import { statsDetail, statsLine } from './meter';
 import { VideoPlayer, type Player } from './player';
+import { CodecPlayer } from './codecplayer';
+import { loadPlayerKind, savePlayerKind } from '../lib/settings';
 import { TrackView, type ClipKind, type Mode } from './track';
 
 export const MAX_CHARS = 9; // 字幕 1 行の文字数の目安（movie-editer の subtitle.max_chars_per_line）
@@ -113,6 +115,7 @@ export class Editor {
     posOut: HTMLElement;
     play: HTMLButtonElement;
     mode: HTMLButtonElement;
+    engine: HTMLButtonElement;
     sub: HTMLElement;
     msg: HTMLElement;
     stage: HTMLElement;
@@ -141,7 +144,7 @@ export class Editor {
     this.fps = Number(this.doc.fps);
     this.range = [Math.trunc(data.range[0] * this.fps), Math.trunc(data.range[1] * this.fps) + 1];
     this.src = this.doc.keeps.length ? this.doc.keeps[0].start : 0;
-    this.player = opts.player ?? new VideoPlayer();
+    this.player = opts.player ?? (loadPlayerKind() === 'webcodecs' ? new CodecPlayer() : new VideoPlayer());
     this.timeline = new TrackView(
       (f) => this.seekClick(f),
       (i) => this.clickCap(i),
@@ -160,6 +163,11 @@ export class Editor {
       posOut: h('span'),
       play: button('▶︎ 再生', 'Space', () => this.toggle()),
       mode: button('', 'Tab', () => this.setMode(this.mode === 'short' ? 'source' : 'short')),
+      engine: button(
+        loadPlayerKind() === 'webcodecs' ? '再生：WebCodecs' : '再生：標準',
+        '再生のやり方を切り替える（標準は <video>。WebCodecs は自分でデコードしてためておく試作）。トピックを開き直すと切り替わる',
+        () => this.toggleEngine(),
+      ),
       sub: h('div', { className: 'sub' }),
       msg: h('div', { className: 'msg' }),
       stage: h('div', { className: 'stage' }),
@@ -204,6 +212,7 @@ export class Editor {
       ui.play,
       ui.tc,
       h('span', { className: 'grow' }),
+      ui.engine,
       ui.mode,
     );
     const left = h('section', { className: 'left' }, ui.stage, ctl, ui.pos, ui.stats);
@@ -497,6 +506,17 @@ export class Editor {
     this.playing = false;
     this.player.pause();
     this.updatePos();
+  }
+
+  /** 再生のやり方（標準・WebCodecs）を切り替える。次にトピックを開いたときから */
+  private toggleEngine(): void {
+    const next = loadPlayerKind() === 'webcodecs' ? 'video' : 'webcodecs';
+    savePlayerKind(next);
+    this.ui.engine.textContent = next === 'webcodecs' ? '再生：WebCodecs' : '再生：標準';
+    this.setMessage('再生のやり方は、トピックを開き直すと切り替わります');
+    setTimeout(() => {
+      if (this.message === '再生のやり方は、トピックを開き直すと切り替わります') this.setMessage('');
+    }, 4000);
   }
 
   setMode(m: Mode): void {

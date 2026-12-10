@@ -63,13 +63,44 @@ async fn http_request(url: String, method: String, body: Option<String>, timeout
     Ok(HttpResponse { status, body: String::from_utf8_lossy(&bytes).into_owned() })
 }
 
-/// バイナリ（音声など）を GET で読む。画面には ArrayBuffer で渡す（JSON にしない）。HTTP のエラーは serve の理由を Err で返す
+/// バイナリ（音声など）を GET で読む。画面には ArrayBuffer で渡す（JSON にしない）。HTTP のエラーは serve の理由を Err で返す。
+///
+/// range（[開始, 長さ]）を渡すと、そのバイトだけを Range で読む（WebCodecs で再生するときの元動画の一部）。
+/// 206 で答えないとき（ファイルの終わりを越えたなど）は、全体（数 GB）を読まないように、長さの分まで読んで切る
 #[tauri::command]
-async fn http_bytes(url: String, timeout_ms: u64) -> Result<tauri::ipc::Response, String> {
+async fn http_bytes(url: String, timeout_ms: u64, range: Option<(u64, u64)>) -> Result<tauri::ipc::Response, String> {
     let client = reqwest::Client::builder()
         .timeout(Duration::from_millis(timeout_ms.max(1)))
         .build()
         .map_err(|e| e.to_string())?;
+    if let Some((start, len)) = range {
+        if len == 0 {
+            return Ok(tauri::ipc::Response::new(Vec::new()));
+        }
+        let mut r = client
+            .get(&url)
+            .header("Range", format!("bytes={}-{}", start, start + len - 1))
+            .send()
+            .await
+            .map_err(|e| e.to_string())?;
+        let status = r.status().as_u16();
+        if status >= 400 {
+            let body = r.bytes().await.map_err(|e| e.to_string())?;
+            return Err(error_text(status, &body));
+        }
+        if status != 206 {
+            return Ok(tauri::ipc::Response::new(Vec::new())); // 範囲の外（serve は全体を返す）：読まずに切る
+        }
+        let mut out = Vec::with_capacity(len.min(64 << 20) as usize);
+        while let Some(chunk) = r.chunk().await.map_err(|e| e.to_string())? {
+            let left = len as usize - out.len();
+            out.extend_from_slice(&chunk[..chunk.len().min(left)]);
+            if out.len() >= len as usize {
+                break;
+            }
+        }
+        return Ok(tauri::ipc::Response::new(out));
+    }
     let r = client.get(&url).send().await.map_err(|e| e.to_string())?;
     let status = r.status().as_u16();
     let bytes = r.bytes().await.map_err(|e| e.to_string())?;

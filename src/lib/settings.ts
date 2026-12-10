@@ -24,3 +24,23 @@ export function saveSettings(s: Settings): void {
     // 書けなくても次に開くときに聞き直すだけ
   }
 }
+
+/** 再生のやり方：標準（<video>）か WebCodecs（試作）。この PC だけの設定 */
+export type PlayerKind = 'video' | 'webcodecs';
+const PLAYER_KEY = 'movie-editer-studio:player';
+
+export function loadPlayerKind(): PlayerKind {
+  try {
+    return localStorage.getItem(PLAYER_KEY) === 'webcodecs' ? 'webcodecs' : 'video';
+  } catch {
+    return 'video';
+  }
+}
+
+export function savePlayerKind(k: PlayerKind): void {
+  try {
+    localStorage.setItem(PLAYER_KEY, k);
+  } catch {
+    // 書けなければ次も標準
+  }
+}

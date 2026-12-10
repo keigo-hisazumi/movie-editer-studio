@@ -528,7 +528,7 @@ test('再生を止めたら、その再生の記録を 1 行で出す', () => {
   const { e, player } = make();
   const stats = e.el.querySelector('.play-stats') as HTMLElement;
   expect(stats.hidden).toBe(true);
-  player.onStats?.({ startMs: 120, seconds: 10, shown: 300, fps: 29.9, maxGapMs: 180, stalls: 2, dropped: 4, hardSeeks: 0, holds: 1, misses: 3, audioStalls: 0 });
+  player.onStats?.({ startMs: 120, seconds: 10, shown: 300, fps: 29.9, maxGapMs: 180, stalls: 2, dropped: 4, hardSeeks: 0, holds: 1, misses: 3, audioStalls: 0, skips: 0 });
   expect(stats.hidden).toBe(false);
   expect(stats.textContent).toContain('止まって見えた 2 回（最長 180 ms）');
   expect(stats.title).toContain('裏の用意が間に合わずシーク 3 回');

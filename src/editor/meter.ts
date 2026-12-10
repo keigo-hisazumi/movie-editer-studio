@@ -30,9 +30,11 @@ export interface PlayStats {
   misses: number;
   /** 再生中に音が止まった回数 */
   audioStalls: number;
+  /** デコードが追いつかず、次のキーフレームまで飛ばした回数（WebCodecs） */
+  skips: number;
 }
 
-export type PlayEvent = 'hardSeek' | 'hold' | 'miss' | 'audioStall';
+export type PlayEvent = 'hardSeek' | 'hold' | 'miss' | 'audioStall' | 'skip';
 
 export class PlayMeter {
   private first = -1;
@@ -40,7 +42,7 @@ export class PlayMeter {
   private shown = 0;
   private maxGap = 0;
   private stalls = 0;
-  private counts: Record<PlayEvent, number> = { hardSeek: 0, hold: 0, miss: 0, audioStall: 0 };
+  private counts: Record<PlayEvent, number> = { hardSeek: 0, hold: 0, miss: 0, audioStall: 0, skip: 0 };
 
   /** startedAt：再生を押した時刻（performance.now()） */
   constructor(private readonly startedAt: number) {}
@@ -79,6 +81,7 @@ export class PlayMeter {
       holds: this.counts.hold,
       misses: this.counts.miss,
       audioStalls: this.counts.audioStall,
+      skips: this.counts.skip,
     };
   }
 }
@@ -103,5 +106,6 @@ export function statsDetail(s: PlayStats): string {
     `区間の切れ目で裏を待った ${s.holds} 回`,
     `音とのずれをシークで合わせた ${s.hardSeeks} 回`,
     `音が止まった ${s.audioStalls} 回`,
+    `デコードが追いつかず飛ばした ${s.skips} 回`,
   ].join('\n');
 }
