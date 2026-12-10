@@ -44,15 +44,18 @@ export function saveScrubAudio(on: boolean): void {
   }
 }
 
-/** 再生のやり方：標準（<video>）か WebCodecs（試作）。この PC だけの設定 */
+/**
+ * 再生のやり方：WebCodecs（自分でデコードしてためる。既定）か標準（<video>）。この PC だけの設定。
+ * 2026-12-10 に元動画で比べて WebCodecs を既定にした（平均 10.5 → 31.4 fps、止まって見えた 18 → 1 回）
+ */
 export type PlayerKind = 'video' | 'webcodecs';
 const PLAYER_KEY = 'movie-editer-studio:player';
 
 export function loadPlayerKind(): PlayerKind {
   try {
-    return localStorage.getItem(PLAYER_KEY) === 'webcodecs' ? 'webcodecs' : 'video';
+    return localStorage.getItem(PLAYER_KEY) === 'video' ? 'video' : 'webcodecs';
   } catch {
-    return 'video';
+    return 'webcodecs';
   }
 }
 

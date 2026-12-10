@@ -136,6 +136,34 @@ input {
   gap: 6px;
 }
 
+.vw .play-settings {
+  margin-top: 10px;
+}
+
+.vw .settings .row {
+  align-items: center;
+}
+
+.vw .settings select {
+  font: inherit;
+  padding: 5px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  background: var(--card);
+  color: var(--fg);
+}
+
+.vw .settings label.check {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+
+.vw .settings input[type='checkbox'] {
+  flex: none;
+  padding: 0;
+}
+
 .vw .settings input {
   flex: 1;
   font: inherit;

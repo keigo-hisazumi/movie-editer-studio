@@ -1,5 +1,5 @@
 /**
- * WebCodecs で自分でデコードして再生する Player（試作。filmcraft の再生の仕組みを参考にしたもの）。
+ * WebCodecs で自分でデコードして再生する Player（既定。filmcraft の再生の仕組みを参考にしたもの）。
  *
  * <video> に任せる VideoPlayer と違い、デコードとコマの保持をこちらで受け持つ：
  * - 元動画の moov だけを読み（mp4.ts）、コマ（サンプル）ごとの位置・時刻・キーフレームを知る。コマのデータは Range でまとめて読む
