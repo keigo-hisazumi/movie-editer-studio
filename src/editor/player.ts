@@ -14,6 +14,8 @@
  * そのほか：止めている間に位置を変えると <video> はその位置のコマを出す。serve の動画は HTTP の Range で読む（CORS は要らない）
  */
 import { locate, startOf, type Seg } from '../lib/plan';
+import { PlayMeter, type PlayStats } from './meter';
+import { playGrain } from './audioclock';
 
 export interface Player {
   /** 画面に置く要素 */
@@ -40,6 +42,10 @@ export interface Player {
   onEnded: (() => void) | null;
   /** 大きさが分かった・変わった（字幕を重ねる所を合わせ直す） */
   onResize: (() => void) | null;
+  /** つまみ（スクラブ）の音：元動画の sec 秒の所の音を len 秒だけ鳴らす（止めている間だけ） */
+  scrub?(sec: number, len: number): void;
+  /** 再生を止めたときの記録（出したコマ・止まって見えた回数など） */
+  onStats?: ((s: PlayStats) => void) | null;
 }
 
 const ERRORS: Record<number, string> = {
@@ -68,10 +74,17 @@ const HOLD_MS = 250;
 const RESUME_MS = 1500;
 /** 音の時計がこれだけ進まなければ、音が止まった（出力の機器の立ち上がり・切り替え）とみなす（ミリ秒） */
 const STALL_MS = 120;
+/** 再生し始める前に、最初のコマ（とその先）が読めるのを待つ長さの上限（ミリ秒。filmcraft と同じ 0.5 秒） */
+const FIRST_FRAME_MS = 500;
 
 type Video = HTMLVideoElement & {
   requestVideoFrameCallback?: (cb: (now: number, meta: { mediaTime: number }) => void) => number;
 };
+
+/** WebView が落としたコマ（分からなければ null） */
+function droppedFrames(v: HTMLVideoElement): number | null {
+  return typeof v.getVideoPlaybackQuality === 'function' ? v.getVideoPlaybackQuality().droppedVideoFrames : null;
+}
 
 export class VideoPlayer implements Player {
   readonly el: HTMLDivElement;
@@ -80,6 +93,10 @@ export class VideoPlayer implements Player {
   onLoaded: (() => void) | null = null;
   onEnded: (() => void) | null = null;
   onResize: (() => void) | null = null;
+  onStats: ((s: PlayStats) => void) | null = null;
+  /** 再生の記録（再生している間だけ） */
+  private meter: PlayMeter | null = null;
+  private quality0 = 0;
   /** 表（映っている）と裏（次の区間の頭を用意しておく） */
   private front: Video;
   private back: Video;
@@ -89,6 +106,7 @@ export class VideoPlayer implements Player {
   private buf: AudioBuffer | null = null;
   private bufStart = 0;
   private nodes: AudioScheduledSourceNode[] = [];
+  private grain: AudioScheduledSourceNode | null = null;
   /** 音の出力を止めさせないための無音（止めている間も鳴らしておく） */
   private keepAlive: AudioScheduledSourceNode | null = null;
   /** 音の時計が最後に進んだのを見た時刻（AudioContext の時刻と performance.now()） */
@@ -166,6 +184,14 @@ export class VideoPlayer implements Player {
     v.playsInline = true;
     v.disablePictureInPicture = true;
     v.className = 'video';
+    // 表が画面に出したコマを数える（再生の記録）
+    if (typeof v.requestVideoFrameCallback === 'function') {
+      const onFrame = (now: number): void => {
+        if (this.playing && v === this.front) this.meter?.frame(now);
+        v.requestVideoFrameCallback!(onFrame);
+      };
+      v.requestVideoFrameCallback(onFrame);
+    }
     v.addEventListener('loadstart', () => {
       if (v === this.front && !this.loaded && v.getAttribute('src')) this.onMessage?.('動画を読み込んでいます…');
     });
@@ -233,6 +259,10 @@ export class VideoPlayer implements Player {
     this.wake();
   }
 
+  scrub(sec: number, len: number): void {
+    if (this.ctx && this.buf && !this.playing) this.grain = playGrain(this.ctx, this.buf, this.bufStart, sec, len, this.grain);
+  }
+
   seek(sec: number): void {
     sec = Math.max(0, sec);
     if (this.front.readyState >= 1 || this.front.getAttribute('src')) this.front.currentTime = sec;
@@ -240,6 +270,8 @@ export class VideoPlayer implements Player {
 
   play(plan: Seg[]): void {
     this.stop();
+    this.meter = new PlayMeter(performance.now());
+    this.quality0 = this.dropped() ?? 0;
     const ctx = this.ctx;
     if (this.buf && ctx && ctx.state !== 'running' && ctx.state !== 'closed') {
       // 音がまだ動いていない：動き出すのを待ってから映像と一緒に再生し始める（映像だけが先に進まないように）
@@ -260,7 +292,7 @@ export class VideoPlayer implements Player {
 
   /** useAudio が false なら、読んだ音声があっても <video> の音で再生する */
   private start(plan: Seg[], useAudio: boolean): void {
-    this.stop();
+    this.stop(true);
     const dur = Number.isFinite(this.front.duration) ? this.front.duration : Infinity;
     this.plan = plan.map((g) => ({ s: g.s, e: Math.min(g.e, dur) })).filter((g) => g.e > g.s);
     if (!this.plan.length) {
@@ -280,6 +312,31 @@ export class VideoPlayer implements Player {
     this.front.muted = this.audioClock;
     this.front.playbackRate = 1;
     this.t0 = null;
+    // 最初のコマ（とその先）が読めてから、映像・音・時計を一緒に動かし始める（filmcraft と同じ。シーク直後に映像だけ遅れないように）
+    const v = this.front;
+    if (v.seeking || v.readyState < 3) {
+      let timer: ReturnType<typeof setTimeout> | 0 = 0;
+      const go = (): void => {
+        v.removeEventListener('canplay', go);
+        v.removeEventListener('seeked', onSeeked);
+        if (timer) clearTimeout(timer);
+        timer = 0;
+        if (seq === this.seq && this.playing) this.begin(seq);
+      };
+      const onSeeked = (): void => {
+        if (v.readyState >= 3) go();
+      };
+      v.addEventListener('canplay', go);
+      v.addEventListener('seeked', onSeeked);
+      timer = setTimeout(go, FIRST_FRAME_MS);
+      return;
+    }
+    this.begin(seq);
+  }
+
+  /** 映像を再生し始め、映像が動き出したら音を鳴らし始める */
+  private begin(seq: number): void {
+    const first = this.plan[0];
     const started = this.front.play();
     started.catch((e: unknown) => {
       // 位置を変えた直後の pause で play が止められたとき（AbortError）は知らせない
@@ -350,6 +407,7 @@ export class VideoPlayer implements Player {
         }
       } else if (now - this.ctxSeenAt > STALL_MS || ctx.state !== 'running') {
         // 音の時計が止まっている（出力の機器の立ち上がり・切り替え）：その間は映像の時計で進める
+        if (!this.stalled) this.meter?.event('audioStall');
         this.stalled = true;
         if (ctx.state !== 'running') void ctx.resume().catch(() => undefined);
       }
@@ -436,6 +494,7 @@ export class VideoPlayer implements Player {
     if (Math.abs(diff) > HARD_SYNC && now > this.hardUntil) {
       this.hardUntil = now + 2000;
       this.hardAt = now;
+      this.meter?.event('hardSeek');
       v.playbackRate = 1;
       v.currentTime = t + this.seekCost;
       return;
@@ -487,6 +546,7 @@ export class VideoPlayer implements Player {
     if (this.flipTimer) clearTimeout(this.flipTimer);
     this.flipTimer = 0;
     if (!ready) {
+      this.meter?.event('miss');
       this.dropCue();
       this.front.currentTime = t;
       return;
@@ -499,6 +559,7 @@ export class VideoPlayer implements Player {
       if (behind > 0.5 / 30) {
         // 裏がまだ区間の頭に着いていない：外した所を映さないよう、表を区間の終わりのコマで止めて待つ（音は続ける）
         this.front.pause();
+        this.meter?.event('hold');
         this.hold = { t, until: performance.now() + HOLD_MS };
         return;
       }
@@ -548,8 +609,23 @@ export class VideoPlayer implements Player {
     this.onEnded?.();
   }
 
-  /** 再生を止める（音・映像・裏の用意） */
-  private stop(): void {
+  /** 2 つの動画が落としたコマの合計 */
+  private dropped(): number | null {
+    const a = droppedFrames(this.front);
+    const b = droppedFrames(this.back);
+    return a === null || b === null ? null : a + b;
+  }
+
+  /** 再生を止める（音・映像・裏の用意）。keepMeter でなければ、再生の記録を知らせて終える */
+  private stop(keepMeter = false): void {
+    if (!keepMeter && this.meter) {
+      const m = this.meter;
+      this.meter = null;
+      if (m.frames > 0) {
+        const d = this.dropped();
+        this.onStats?.(m.finish(d === null ? null : Math.max(0, d - this.quality0)));
+      }
+    }
     this.playing = false;
     this.seq++;
     cancelAnimationFrame(this.raf);

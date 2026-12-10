@@ -142,12 +142,17 @@ export class FakePlayer implements Player {
   onLoaded: (() => void) | null = null;
   onEnded: (() => void) | null = null;
   onResize: (() => void) | null = null;
+  onStats: ((s: import('../src/editor/meter').PlayStats) => void) | null = null;
   setSource(url: string | null) {
     this.source = url;
   }
   seek(sec: number) {
     this.time = sec;
     this.seeks.push(sec);
+  }
+  scrubs: [number, number][] = [];
+  scrub(sec: number, len: number) {
+    this.scrubs.push([sec, len]);
   }
   setAudio(data: ArrayBuffer | null, start: number) {
     this.audio = [data, start];

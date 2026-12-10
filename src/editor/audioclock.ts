@@ -1,0 +1,223 @@
+/**
+ * 音の時計（WebCodecs で再生するときに使う。VideoPlayer の音の部分と同じ考え方）。
+ *
+ * - トピックの区間の音声（serve の /audio）を、再生の並び（区間の順）どおりに Web Audio で前もって鳴らす時刻を決める。切れ目でも途切れない
+ * - 再生中の位置は、この音が実際に進んだ時刻で決める（音が時計。filmcraft と同じ）
+ * - 開いている間は音の出力を動かしたままにする（無音を鳴らす）。止まっていた出力は動き出すまで時間がかかるため
+ * - 音の時計が止まったら（出力の機器の切り替えなど）、その間は壁の時計で進め、動き出したら音をいまの位置から鳴らし直す
+ */
+import { startOf, type Seg } from '../lib/plan';
+
+/** 音を鳴らし始めるまでの余裕（秒） */
+const LEAD = 0.06;
+/** 切れ目のプチッという音を消すフェード（秒） */
+const FADE = 0.002;
+/** 音の時計がこれだけ進まなければ、止まったとみなす（ミリ秒） */
+const STALL_MS = 120;
+
+/**
+ * つまみ（スクラブ）の音：元動画の sec 秒の所の音を len 秒だけ鳴らす（前に鳴らしたものは止める。filmcraft の Audio During Scrubbing）。
+ * 鳴らしたものを返す（次に止めるため）
+ */
+export function playGrain(
+  ctx: AudioContext,
+  buf: AudioBuffer,
+  bufStart: number,
+  sec: number,
+  len: number,
+  prev: AudioScheduledSourceNode | null,
+): AudioScheduledSourceNode | null {
+  try {
+    prev?.stop();
+  } catch {
+    // もう止まった
+  }
+  const at = sec - bufStart;
+  if (ctx.state !== 'running' || at < 0 || at + len > buf.duration) return null;
+  const src = ctx.createBufferSource();
+  src.buffer = buf;
+  const gain = ctx.createGain();
+  const t = ctx.currentTime + 0.005;
+  const fade = Math.min(0.008, len / 4);
+  gain.gain.setValueAtTime(0, t);
+  gain.gain.linearRampToValueAtTime(1, t + fade);
+  gain.gain.setValueAtTime(1, t + len - fade);
+  gain.gain.linearRampToValueAtTime(0, t + len);
+  src.connect(gain).connect(ctx.destination);
+  src.start(t, at, len);
+  return src;
+}
+
+export class AudioClock {
+  private ctx: AudioContext | null = null;
+  private buf: AudioBuffer | null = null;
+  private bufStart = 0;
+  private nodes: AudioScheduledSourceNode[] = [];
+  private keepAlive: AudioScheduledSourceNode | null = null;
+  private plan: Seg[] = [];
+  /** 並びの頭（0 秒）にあたる AudioContext の時刻 */
+  private t0: number | null = null;
+  private seen = 0;
+  private seenAt = 0;
+  private stalledAt: { el: number; wall: number } | null = null;
+  private grain: AudioScheduledSourceNode | null = null;
+  /** 音が止まったとき（再生の記録に数える） */
+  onStall: (() => void) | null = null;
+
+  constructor() {
+    window.addEventListener('pointerdown', this.wake, true);
+    window.addEventListener('keydown', this.wake, true);
+  }
+
+  /** 音の出力を動かしておく（最初の操作の後でないと動かせないことがある） */
+  wake = (): void => {
+    const ctx = this.ctx;
+    if (!ctx || ctx.state === 'closed') return;
+    if (ctx.state !== 'running') void ctx.resume().catch(() => undefined);
+    if (this.keepAlive) return;
+    try {
+      const src = ctx.createConstantSource();
+      src.offset.value = 0;
+      src.connect(ctx.destination);
+      src.start();
+      this.keepAlive = src;
+    } catch {
+      // ConstantSourceNode が無い：無音は鳴らさない
+    }
+  };
+
+  async setAudio(data: ArrayBuffer | null, start: number): Promise<void> {
+    if (!data) {
+      this.buf = null;
+      return;
+    }
+    const Ctx = window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (!Ctx) return;
+    this.ctx ??= new Ctx({ latencyHint: 'interactive' });
+    this.buf = await this.ctx.decodeAudioData(data);
+    this.bufStart = start;
+    this.wake();
+  }
+
+  /** つまみ（スクラブ）の音 */
+  scrub(sec: number, len: number): void {
+    if (this.ctx && this.buf && this.t0 === null) this.grain = playGrain(this.ctx, this.buf, this.bufStart, sec, len, this.grain);
+  }
+
+  /** 並びがすべて読んだ音声の中にあるか（無ければ音を鳴らさず、壁の時計で再生する） */
+  covers(plan: Seg[]): boolean {
+    const b = this.buf;
+    return !!b && !!this.ctx && plan.every((g) => g.s >= this.bufStart - 0.01 && g.e <= this.bufStart + b.duration + 0.01);
+  }
+
+  /** 音の出力が動き出すのを待つ（timeoutMs まで）。動いていれば true */
+  async ready(timeoutMs: number): Promise<boolean> {
+    const ctx = this.ctx;
+    if (!ctx) return false;
+    if (ctx.state === 'running') return true;
+    this.wake();
+    await Promise.race([ctx.resume().catch(() => undefined), new Promise((r) => setTimeout(r, timeoutMs))]);
+    return (ctx.state as AudioContextState) === 'running'; // resume で変わる（型の上では絞られたまま）
+  }
+
+  /** 並びの頭から elapsed 秒の所から鳴らし始める */
+  start(plan: Seg[], elapsed: number): void {
+    this.stop();
+    this.plan = plan;
+    this.schedule(elapsed);
+  }
+
+  private schedule(elapsed: number): void {
+    const ctx = this.ctx!;
+    const buf = this.buf!;
+    const when = ctx.currentTime + LEAD;
+    const from = elapsed + LEAD;
+    this.t0 = when - from;
+    this.seen = ctx.currentTime;
+    this.seenAt = performance.now();
+    this.stalledAt = null;
+    let off = 0;
+    for (const g of this.plan) {
+      const len = g.e - g.s;
+      const a = Math.max(from, off);
+      const b = off + len;
+      off = b;
+      if (b <= a) continue;
+      const src = ctx.createBufferSource();
+      src.buffer = buf;
+      const gain = ctx.createGain();
+      const start = this.t0 + a;
+      const end = this.t0 + b;
+      gain.gain.setValueAtTime(0, start);
+      gain.gain.linearRampToValueAtTime(1, start + FADE);
+      gain.gain.setValueAtTime(1, Math.max(start + FADE, end - FADE));
+      gain.gain.linearRampToValueAtTime(0, end);
+      src.connect(gain).connect(ctx.destination);
+      src.start(start, g.s + (a - (b - len)) - this.bufStart, b - a);
+      this.nodes.push(src);
+    }
+  }
+
+  /** 並びの頭から何秒めか（鳴らし始める前は 0 より前の値） */
+  elapsed(): number | null {
+    const ctx = this.ctx;
+    if (!ctx || this.t0 === null) return null;
+    const now = performance.now();
+    if (ctx.currentTime > this.seen) {
+      this.seen = ctx.currentTime;
+      this.seenAt = now;
+      if (this.stalledAt) {
+        // 音が動き出した：止まっていた間に進めた位置から鳴らし直す
+        const at = this.stalledAt.el + (now - this.stalledAt.wall) / 1000;
+        this.stopNodes();
+        this.schedule(at);
+        return at;
+      }
+    } else if (!this.stalledAt && (now - this.seenAt > STALL_MS || ctx.state !== 'running')) {
+      const latency = (ctx as AudioContext & { outputLatency?: number }).outputLatency ?? ctx.baseLatency ?? 0;
+      this.stalledAt = { el: this.seen - latency - this.t0 + (now - this.seenAt) / 1000, wall: now };
+      if (ctx.state !== 'running') void ctx.resume().catch(() => undefined);
+      this.onStall?.();
+    }
+    if (this.stalledAt) return this.stalledAt.el + (now - this.stalledAt.wall) / 1000;
+    const latency = (ctx as AudioContext & { outputLatency?: number }).outputLatency ?? ctx.baseLatency ?? 0;
+    return ctx.currentTime - latency - this.t0;
+  }
+
+  /** 並びの長さ（秒） */
+  get total(): number {
+    return startOf(this.plan, this.plan.length);
+  }
+
+  private stopNodes(): void {
+    for (const n of this.nodes) {
+      try {
+        n.stop();
+      } catch {
+        // まだ鳴らしていない・もう止まった
+      }
+      n.disconnect();
+    }
+    this.nodes = [];
+  }
+
+  stop(): void {
+    this.stopNodes();
+    this.t0 = null;
+    this.stalledAt = null;
+  }
+
+  destroy(): void {
+    this.stop();
+    window.removeEventListener('pointerdown', this.wake, true);
+    window.removeEventListener('keydown', this.wake, true);
+    try {
+      this.keepAlive?.stop();
+    } catch {
+      // もう止まった
+    }
+    this.keepAlive = null;
+    void this.ctx?.close();
+    this.ctx = null;
+  }
+}

@@ -41,6 +41,32 @@ export async function httpBytes(url: string, timeoutMs: number): Promise<ArrayBu
   return r.arrayBuffer();
 }
 
+/**
+ * start バイトめから len バイトを Range で読む（元動画の一部）。ファイルの終わりを越えた分は返らない
+ * （serve が範囲の外で全体を返しても、全体は読まない）
+ */
+export async function httpRange(url: string, start: number, len: number, timeoutMs: number): Promise<ArrayBuffer> {
+  if (inTauri()) return invoke<ArrayBuffer>('http_bytes', { url, timeoutMs, range: [start, len] });
+  const r = await fetch(url, { headers: { Range: `bytes=${start}-${start + len - 1}` } });
+  if (!r.ok) throw new Error(`HTTP ${r.status}`);
+  if (r.status !== 206 || !r.body) {
+    void r.body?.cancel();
+    return new ArrayBuffer(0);
+  }
+  const out = new Uint8Array(len);
+  let n = 0;
+  const reader = r.body.getReader();
+  while (n < len) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    const take = Math.min(value.length, len - n);
+    out.set(value.subarray(0, take), n);
+    n += take;
+  }
+  void reader.cancel().catch(() => undefined);
+  return out.buffer.slice(0, n);
+}
+
 /** 常駐（メニューバー）の設定。repo が空なら serve を起動しない */
 export interface ServiceConfig {
   repo: string;
