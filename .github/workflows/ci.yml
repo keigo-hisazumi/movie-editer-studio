@@ -1,5 +1,5 @@
 # CI：画面（TypeScript）の型・テスト・ビルドと、アプリ側（Rust）の Lint・テスト
-# Mac・Windows のアプリの書き出しは build.yml
+# Mac のアプリの書き出しは build.yml
 
 name: CI
 

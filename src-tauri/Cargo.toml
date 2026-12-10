@@ -1,7 +1,7 @@
 [package]
 name = "movie-editer-studio"
 version = "0.2.0"
-description = "movie-editer の AI が作ったカットと字幕を、人がフレーム単位で直す Mac・Windows のアプリ"
+description = "movie-editer の AI が作ったカットと字幕を、人がフレーム単位で直す Mac のアプリ"
 edition = "2021"
 license = "MIT"
 publish = false
