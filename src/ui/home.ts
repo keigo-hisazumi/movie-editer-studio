@@ -11,7 +11,7 @@ import { Api, localPort } from '../lib/api';
 import { esc } from '../lib/fmt';
 import { listen } from '@tauri-apps/api/event';
 import { inTauri, restartServe, serveLog, serviceConfig, serviceStatus, setService, type EnvResult, type ServiceStatus } from '../lib/native';
-import { loadSettings, saveSettings } from '../lib/settings';
+import { loadPlayerKind, loadScrubAudio, loadSettings, savePlayerKind, saveScrubAudio, saveSettings } from '../lib/settings';
 import { installViewerCss, Pages } from './pages';
 
 export interface HomeHost {
@@ -111,15 +111,24 @@ export class Home {
     this.el.innerHTML = `
       <header><span class="crumb-box"></span><span class="nav-box"></span><span class="user">
         <button type="button" class="open-prepare" title="Homebrew・Python・movie-editer・設定・更新を確かめて直す">準備</button>
-        <button type="button" class="toggle-conn">接続</button></span></header>
+        <button type="button" class="toggle-conn">設定</button></span></header>
       <main>
-        <details class="conn"><summary class="muted small">接続の設定</summary>
+        <details class="conn"><summary class="muted small">設定</summary>
         <form class="settings">
           <label>serve の URL</label>
           <div class="row"><input name="url" spellcheck="false"><button type="submit" class="primary">つなぐ</button></div>
           <label>movie-editer のフォルダ</label>
           <div class="row"><input name="repo" spellcheck="false" placeholder="この PC で serve を起動するときだけ（例 ~/movie-editer）"><button type="button" class="pick">選ぶ…</button></div>
-        </form></details>
+        </form>
+        <div class="settings play-settings">
+          <label for="set-player">再生のやり方</label>
+          <div class="row"><select id="set-player" name="player">
+            <option value="webcodecs">WebCodecs（おすすめ。自分でデコードしてためておく）</option>
+            <option value="video">標準（video 要素）</option>
+          </select><span class="muted small">微調整の画面を開き直すと切り替わります</span></div>
+          <label for="set-scrub">つまみの音</label>
+          <div class="row"><label class="check"><input type="checkbox" id="set-scrub" name="scrub"> 再生位置を動かしたときに音を鳴らす（微調整の画面では Shift+S でも切り替え）</label></div>
+        </div></details>
         <div class="notice" hidden><span class="text"></span><button type="button" class="small open-prepare">準備を開く</button></div>
         <div class="status"></div>
         <div class="service"><span class="line"></span><button type="button" class="small restart" hidden>serve を再起動</button></div>
@@ -141,6 +150,19 @@ export class Home {
     }
     this.url.value = s.serveUrl;
     this.repo.value = s.repo;
+    // 再生の設定（この PC だけ。変えたらすぐ保存）
+    const player = this.el.querySelector<HTMLSelectElement>('[name=player]')!;
+    const scrub = this.el.querySelector<HTMLInputElement>('[name=scrub]')!;
+    player.value = loadPlayerKind();
+    scrub.checked = loadScrubAudio();
+    player.addEventListener('change', () => savePlayerKind(player.value === 'video' ? 'video' : 'webcodecs'));
+    scrub.addEventListener('change', () => saveScrubAudio(scrub.checked));
+    // 設定を開くたびに読み直す（微調整の画面の Shift+S で変わっていることがある）
+    this.conn.addEventListener('toggle', () => {
+      if (!this.conn.open) return;
+      player.value = loadPlayerKind();
+      scrub.checked = loadScrubAudio();
+    });
     this.service.querySelector('.restart')!.addEventListener('click', () => void this.restart());
     for (const b of this.el.querySelectorAll('.open-prepare')) b.addEventListener('click', () => this.host.openPrepare());
     this.el.querySelector('.toggle-conn')!.addEventListener('click', () => (this.conn.open = !this.conn.open));
