@@ -142,6 +142,7 @@ export class FakePlayer implements Player {
   onLoaded: (() => void) | null = null;
   onEnded: (() => void) | null = null;
   onResize: (() => void) | null = null;
+  onStats: ((s: import('../src/editor/meter').PlayStats) => void) | null = null;
   setSource(url: string | null) {
     this.source = url;
   }

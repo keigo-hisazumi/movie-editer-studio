@@ -19,6 +19,7 @@ import { buildPlan } from '../lib/plan';
 import { validate } from '../lib/validate';
 import { domDialogs, isOpen, type Dialogs } from '../ui/dialogs';
 import { openExternal } from '../lib/native';
+import { statsDetail, statsLine } from './meter';
 import { VideoPlayer, type Player } from './player';
 import { TrackView, type ClipKind, type Mode } from './track';
 
@@ -107,6 +108,7 @@ export class Editor {
     summary: HTMLElement;
     tc: HTMLElement;
     pos: HTMLElement;
+    stats: HTMLElement;
     posSrc: HTMLElement;
     posOut: HTMLElement;
     play: HTMLButtonElement;
@@ -153,6 +155,7 @@ export class Editor {
       summary: h('div', { className: 'summary' }),
       tc: h('span', { className: 'tc mono' }),
       pos: h('div', { className: 'pos' }),
+      stats: h('div', { className: 'play-stats mono', hidden: true }),
       posSrc: h('span'),
       posOut: h('span'),
       play: button('▶︎ 再生', 'Space', () => this.toggle()),
@@ -203,7 +206,7 @@ export class Editor {
       h('span', { className: 'grow' }),
       ui.mode,
     );
-    const left = h('section', { className: 'left' }, ui.stage, ctl, ui.pos);
+    const left = h('section', { className: 'left' }, ui.stage, ctl, ui.pos, ui.stats);
 
     // 右：字幕の一覧
     const tools = h(
@@ -231,6 +234,12 @@ export class Editor {
     this.player.onMessage = (text) => this.setMessage(text);
     this.player.onLoaded = () => this.seek(this.src);
     this.player.onEnded = () => this.ended();
+    // 再生を止めたら、その再生の記録（止まって見えた回数・落としたコマなど）を 1 行で出す
+    this.player.onStats = (s) => {
+      this.ui.stats.textContent = statsLine(s);
+      this.ui.stats.title = statsDetail(s);
+      this.ui.stats.hidden = false;
+    };
     this.player.onResize = () => this.placeSub();
     if (typeof ResizeObserver !== 'undefined') new ResizeObserver(() => this.placeSub()).observe(ui.stage);
     window.addEventListener('keydown', this.onKey, true);

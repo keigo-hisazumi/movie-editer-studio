@@ -305,6 +305,15 @@ input {
   color: var(--muted);
 }
 
+/* 直前の再生の記録（止まって見えた回数・落としたコマなど。カクつきを数字で見る） */
+.play-stats {
+  color: var(--muted);
+  font-size: 11px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .summary b {
   color: var(--text);
 }
