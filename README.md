@@ -1,6 +1,6 @@
 # movie-editer-studio
 
-movie-editer の AI が作ったカットと字幕を、Filmora を使わずに人がフレーム単位で直す Mac・Windows のアプリです。
+movie-editer の AI が作ったカットと字幕を、Filmora を使わずに人がフレーム単位で直す Mac のアプリです。
 
 ## 主な機能
 
@@ -33,12 +33,11 @@ movie-editer の AI が作ったカットと字幕を、Filmora を使わずに�
 
 GitHub の Releases の「[最新版](https://github.com/keigo-hisazumi/movie-editer-studio/releases/tag/latest)」からダウンロードします。main にマージするたびに自動で置き直すので、いつも同じリンクで最新のアプリが取れます（GitHub にログインした状態で開きます）。
 
-- Mac：[movie-editer-studio-mac.zip](https://github.com/keigo-hisazumi/movie-editer-studio/releases/download/latest/movie-editer-studio-mac.zip)
-- Windows：[movie-editer-studio-windows.zip](https://github.com/keigo-hisazumi/movie-editer-studio/releases/download/latest/movie-editer-studio-windows.zip)
+- Mac（Apple シリコン）：[movie-editer-studio-mac.zip](https://github.com/keigo-hisazumi/movie-editer-studio/releases/download/latest/movie-editer-studio-mac.zip)
 
-1 回展開するとアプリが出てきます（Mac の Safari では自動で展開されます）。署名していないので、初回は Mac なら右クリック ▸ 開く、Windows なら「詳細情報 ▸ 実行」で開きます。Windows は WebView2（Windows 10・11 に入っている）を使います。
+1 回展開するとアプリが出てきます（Safari では自動で展開されます）。署名していないので、初回は右クリック ▸ 開くで開きます。Windows 版は使わないので書き出していません。
 
-一度入れた後（自動更新の入った版から）は、ダウンロードし直さなくても「準備」の画面の「更新する」で新しい版に上げられます（Mac）。版は `tauri.conf.json` の「メジャー.マイナー」と書き出しの CI の実行番号（例 `0.2.123`）。更新ファイルは更新用の鍵で署名していて（公開鍵は `tauri.conf.json` の `plugins.updater.pubkey`、秘密鍵は GitHub の Secrets `TAURI_SIGNING_PRIVATE_KEY`・`TAURI_SIGNING_PRIVATE_KEY_PASSWORD`）、アプリは署名の合わないものを入れません。
+一度入れた後（自動更新の入った版から）は、ダウンロードし直さなくても「準備」の画面の「更新する」で新しい版に上げられます。版は `tauri.conf.json` の「メジャー.マイナー」と書き出しの CI の実行番号（例 `0.2.123`）。更新ファイルは更新用の鍵で署名していて（公開鍵は `tauri.conf.json` の `plugins.updater.pubkey`、秘密鍵は GitHub の Secrets `TAURI_SIGNING_PRIVATE_KEY`・`TAURI_SIGNING_PRIVATE_KEY_PASSWORD`）、アプリは署名の合わないものを入れません。
 
 ## 使い方
 
@@ -46,31 +45,27 @@ GitHub の Releases の「[最新版](https://github.com/keigo-hisazumi/movie-ed
 2. アプリを開き、つなぐ serve を設定する
    - 新しい Mac：アプリを `/Applications` に入れて開くと「準備」の画面が出る。上から順に直す（「足りないものをすべて直す」で自動で直せるものをまとめて直す）
    - Mac（movie-editer と同じ PC）：「movie-editer のフォルダ」を選ぶ。アプリが serve を起動して見張り続ける（ターミナルで起動した serve が動いていればそれを使う）。serve の出力は `~/Library/Logs/movie-editer studio/serve.log`（メニューの「serve の記録を開く」）
-   - Windows など別の PC：Mac で `.venv/bin/python -m shorts serve --lan` を起動し、そのとき出る URL（例 `http://<名前>.local:8765`）を「serve の URL」に入れる
+   - 別の Mac：movie-editer のある Mac で `.venv/bin/python -m shorts serve --lan` を起動し、そのとき出る URL（例 `http://<名前>.local:8765`）を「serve の URL」に入れる
 3. トピックをダブルクリックで開いて直し、保存する（`topic_XX/edit.json` の新しい版になる。前の版は `topic_XX/edits/` に残る。ほかで保存されていたら保存せずに知らせる）
 4. 直し終わったら「ショートを作る」を押す（movie-editer の `shorts short <動画パス> <トピックID>` と同じ。効果音・画像を Claude Code に決めてもらうときは serve の依頼になり、終わるのを待つ。Premiere を開き、movie-editer-premiere のパネルを入れておく）
 
 ## 動画が再生できないとき
 
-アプリは OS の WebView（Mac は Safari と同じ WebKit、Windows は Edge と同じ WebView2）の `<video>` で再生します。
+アプリは OS の WebView（Safari と同じ WebKit）の `<video>` で再生します。
 
-- Windows で元動画（iPhone の画面録画の HEVC）が再生できないときは、「HEVC ビデオ拡張機能」を Microsoft Store から入れるか、movie-editer で確認用の動画（H.264・30fps・高さ 960）を作る。あればアプリはそちらを使う
+- 元動画の再生・コマ送りが重いときは、movie-editer で確認用の動画（H.264・30fps・高さ 960）を作る。あればアプリはそちらを使う
 
   ```bash
   .venv/bin/python -m shorts proxy <動画パス>
   ```
 
-- 元動画の再生・コマ送りが重いときも、同じく確認用の動画を作る
 - アプリだけで再生できるかは、ターミナルで次を実行すると確かめられる（結果はいまのフォルダの `self-check.log` にも書く）
 
   ```bash
-  # Mac
   "/Applications/movie-editer studio.app/Contents/MacOS/"* --self-check <動画>
-  # Windows（PowerShell）
-  & ".\movie-editer studio.exe" --self-check <動画>
   ```
 
-- 一覧からトピックを開けないなど思わぬエラーは、理由を画面に出し、記録にも書く（Mac は `~/Library/Logs/movie-editer studio.log`、Windows は `%LOCALAPPDATA%\io.github.keigo-hisazumi.movie-editer-studio\movie-editer studio.log`。画面に場所が出る）
+- 一覧からトピックを開けないなど思わぬエラーは、理由を画面に出し、記録にも書く（`~/Library/Logs/movie-editer studio.log`。画面に場所が出る）
 
 ## 操作
 
@@ -86,12 +81,12 @@ GitHub の Releases の「[最新版](https://github.com/keigo-hisazumi/movie-ed
 
 ## 技術スタック
 
-- Tauri（Mac は WKWebView、Windows は WebView2）
+- Tauri（WKWebView）
 - Rust（serve への HTTP・serve の起動と停止・記録・self-check）
 - TypeScript・Vite（画面。フレームワークは使わない）
 - Ajv（movie-editer-schema の EditDoc の検査。ビルドのときに検査の関数を作る）
 - Vitest・jsdom（テスト）
-- GitHub Actions・GitHub Releases（Mac・Windows のアプリの書き出しと配布）
+- GitHub Actions・GitHub Releases（Mac のアプリの書き出しと配布）
 
 ## 開発
 
@@ -99,7 +94,7 @@ GitHub の Releases の「[最新版](https://github.com/keigo-hisazumi/movie-ed
 
 - Node.js 22
 - Rust（stable）
-- Tauri の前提（Mac は Xcode の Command Line Tools、Windows は WebView2 と Visual Studio の C++ ビルドツール、Linux は `libwebkit2gtk-4.1-dev` など）
+- Tauri の前提（Mac は Xcode の Command Line Tools。CI の Lint・テストは Linux で `libwebkit2gtk-4.1-dev` など）
 
 ### コマンド
 
@@ -144,8 +139,8 @@ tests/data/          self-check で再生する動画
 
 ## デプロイ
 
-- `.github/workflows/build.yml` が PR と main への push のたびに Mac の .app と Windows の .exe を書き出し、`--self-check` で動画を再生できるか確かめる
-- main への push（マージ）のときは、Releases の「最新版」（タグ `latest`）の `movie-editer-studio-mac.zip`・`movie-editer-studio-windows.zip` を置き直す
+- `.github/workflows/build.yml` が PR と main への push のたびに Mac（Apple シリコン）の .app を書き出し、`--self-check` で動画を再生できるか確かめる
+- main への push（マージ）のときは、Releases の「最新版」（タグ `latest`）の `movie-editer-studio-mac.zip` を置き直す（前に置いていた `movie-editer-studio-windows.zip` は消す）
 
 ## 開発ルール
 
