@@ -12,7 +12,7 @@
  *
  * WebCodecs が無い・この動画の形式をデコードできないときは、VideoPlayer（<video>）に任せる。
  */
-import { httpRange } from '../lib/native';
+import { httpRange, writeLog } from '../lib/native';
 import { frameAt, parseVideoTrack, readMoov, syncBefore, type VideoTrack } from '../lib/mp4';
 import { locate, type Seg } from '../lib/plan';
 import { AudioClock } from './audioclock';
@@ -76,6 +76,15 @@ export class CodecPlayer implements Player {
   private config: VideoDecoderConfig | null = null;
   private decoder: VideoDecoder | null = null;
   private read: ReadFn | null = null;
+  private url = '';
+  /** hvcC / avcC の NAL の長さのバイト数 */
+  private lenSize = 4;
+  /** CRA（開いた GOP）から入れ始めたので、続く RASL（前の GOP を参照するコマ）を飛ばしている */
+  private skipRasl = false;
+  /** 次に入れるコマから新しくデコードし始める（前のコマを入れていない） */
+  private fresh = true;
+  /** デコーダーに入れた最後のコマ（デコードできなかったときの記録） */
+  private lastFed: { i: number; key: boolean; nal: number } | null = null;
   private source = 0;
 
   private cache: Cached[] = [];
@@ -90,6 +99,8 @@ export class CodecPlayer implements Player {
   /** デコーダーに入れる範囲と、次に入れるコマ */
   private runs: Run[] = [];
   private runI = 0;
+  /** next をどの範囲のために進めているか */
+  private fedRun = -1;
   private next = -1;
   /** 前の範囲の続きで入れているか（false ならキーフレームから） */
   private pumping = false;
@@ -159,7 +170,8 @@ export class CodecPlayer implements Player {
       if (src !== this.source) return;
       this.track = track;
       this.config = config;
-      this.pendingAudio = null; // <video> に任せることはもう無い
+      this.url = url;
+      this.lenSize = track.codec.startsWith('hv') || track.codec.startsWith('hev') ? (track.description[21] & 3) + 1 : (track.description[4] & 3) + 1;
       this.read = read;
       this.makeDecoder();
       this.onMessage?.('');
@@ -170,6 +182,66 @@ export class CodecPlayer implements Player {
       console.warn('WebCodecs で再生できないので <video> で再生します', e);
       this.useFallback(url);
     }
+  }
+
+  /**
+   * デコードできなかった：記録に書き、<video>（標準の再生）に切り替えて続ける（再生中なら同じ並びの続きから）。
+   * Safari の WebCodecs の HEVC はデコードに失敗することがある（WebKit bug 262950）
+   */
+  private decodeFailed(e: DOMException): void {
+    const tr = this.track;
+    const f = this.lastFed;
+    const info = [
+      `error: ${e.name}: ${e.message}`,
+      `codec: ${tr?.codec}`,
+      `size: ${tr?.width}x${tr?.height}`,
+      `hvcC/avcC: ${tr ? Array.from(tr.description.subarray(0, 23), (x) => x.toString(16).padStart(2, '0')).join(' ') : ''}`,
+      `last fed: ${f ? `#${f.i} ${f.key ? 'key' : 'delta'} NAL ${f.nal} pts ${tr?.pts[f.i].toFixed(3)}` : 'none'}`,
+      `mode: ${this.mode}, target: ${this.target.toFixed(3)}`,
+      `url: ${this.url}`,
+    ].join('\n');
+    console.error('VideoDecoder', e, info);
+    void writeLog('WebCodecs でデコードできませんでした', info).catch(() => undefined);
+    const wasPlaying = this.playing;
+    const plan = this.plan;
+    const at = this.target;
+    this.stopPlay();
+    this.decoder = null;
+    this.restart();
+    this.audio.destroy();
+    this.useFallback(this.url);
+    const fb = this.fallback!;
+    // 読み込めたら、同じ位置（再生中なら並びのいまの所から）を続ける
+    fb.onLoaded = () => {
+      fb.onLoaded = () => this.onLoaded?.();
+      const note =
+        `WebCodecs でデコードできなかったので、標準の再生に切り替えました（このトピックを開いている間）\n` +
+        `${e.message}・${tr?.codec ?? ''}・${f ? `${f.key ? 'key' : 'delta'} NAL ${f.nal}` : '入れる前'}（詳しくは記録 ~/Library/Logs/movie-editer studio.log）`;
+      this.onMessage?.(note);
+      setTimeout(() => this.onMessage?.(''), 15000);
+      if (!wasPlaying) {
+        fb.seek(at);
+        return;
+      }
+      const k = plan.findIndex((g) => at >= g.s && at < g.e);
+      const rest = k < 0 ? plan : [{ s: at, e: plan[k].e }, ...plan.slice(k + 1)];
+      fb.seek(at);
+      fb.play(rest);
+    };
+  }
+
+  /** コマの最初の VCL NAL の種類（HEVC。H.264 なら -1） */
+  private nalType(data: Uint8Array): number {
+    if (!this.track || !/^(hvc|hev)/.test(this.track.codec)) return -1;
+    let at = 0;
+    while (at + this.lenSize < data.length) {
+      let len = 0;
+      for (let k = 0; k < this.lenSize; k++) len = len * 256 + data[at + k];
+      const type = (data[at + this.lenSize] >> 1) & 0x3f;
+      if (type < 32) return type;
+      at += this.lenSize + len;
+    }
+    return -1;
   }
 
   private useFallback(url: string): void {
@@ -191,7 +263,7 @@ export class CodecPlayer implements Player {
 
   async setAudio(data: ArrayBuffer | null, start: number): Promise<void> {
     if (this.fallback) return this.fallback.setAudio(data, start);
-    if (!this.track) this.pendingAudio = [data, start]; // まだ WebCodecs で再生できるか分からない（<video> に任せるかもしれない）
+    this.pendingAudio = [data, start]; // デコードできなかったときに <video> に任せるため、取っておく
     await this.audio.setAudio(data && data.slice(0), start);
   }
 
@@ -202,10 +274,7 @@ export class CodecPlayer implements Player {
       output: (f) => this.output(f),
       error: (e) => {
         if (gen !== this.gen && e.name === 'AbortError') return;
-        console.error('VideoDecoder', e);
-        this.onMessage?.(`WebCodecs でデコードできませんでした：${e.message}（設定の「再生」を「標準」にすると <video> で再生します）`);
-        this.stopPlay();
-        this.decoder = null;
+        this.decodeFailed(e);
       },
     });
     this.decoder.configure(this.config!);
@@ -218,6 +287,9 @@ export class CodecPlayer implements Player {
     this.gen++;
     this.runs = [];
     this.runI = 0;
+    this.fedRun = -1;
+    this.skipRasl = false;
+    this.fresh = true;
     this.next = -1;
     this.block = null;
     this.blockLoad = null;
@@ -332,7 +404,15 @@ export class CodecPlayer implements Player {
           }
           break;
         }
-        if (this.next < run.a || this.next > run.b + 1) this.next = run.a;
+        if (this.fedRun !== this.runI) {
+          // 新しい範囲：キーフレームから入れる（前の範囲の続きでつながっていれば続きから）
+          const prev = this.runs[this.runI - 1];
+          if (!(prev && this.fedRun === this.runI - 1 && this.next >= run.a && this.next <= run.b + 1 && run.a >= prev.a)) {
+            this.next = run.a;
+            this.fresh = true;
+          }
+          this.fedRun = this.runI;
+        }
         if (this.next > run.b) {
           this.runI++;
           continue;
@@ -350,6 +430,7 @@ export class CodecPlayer implements Player {
             if (k <= run.b) {
               this.meter?.event('skip');
               this.next = k;
+              this.fresh = true;
               continue;
             }
           }
@@ -357,6 +438,16 @@ export class CodecPlayer implements Player {
         const i = this.next;
         const data = await this.sample(i);
         if (gen !== this.gen || !data) break;
+        const nal = this.nalType(data);
+        if (tr.sync[i]) {
+          // ここからデコードし始める CRA（開いた GOP）：続く RASL は前の GOP を参照するのでデコードできない。続けてデコードしているときは参照できる
+          this.skipRasl = this.fresh && nal === 21;
+          this.fresh = false;
+        } else if (this.skipRasl && (nal === 8 || nal === 9)) {
+          this.next = i + 1; // RASL を飛ばす（区間の頭より前に出るコマなので要らない）
+          continue;
+        } else if (nal >= 0 && (nal < 6 || nal > 9)) this.skipRasl = false;
+        this.lastFed = { i, key: !!tr.sync[i], nal };
         this.decoder.decode(
           new EncodedVideoChunk({
             type: tr.sync[i] ? 'key' : 'delta',
