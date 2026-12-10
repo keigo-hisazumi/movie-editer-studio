@@ -8,6 +8,8 @@
  *   次の区間の頭の少し前を裏の <video> でシークしておき、区間の終わりの少し前から再生しておいて、切れ目では表と裏を入れ替える
  *   （元動画の HEVC はシークに時間がかかるため）
  * - 音声を読めないとき（前の serve・区間の外）は、<video> の音と時計で再生する（切れ目は同じく入れ替え）
+ * - 音の出力は開いている間ずっと動かしておき（無音を鳴らす）、止まっていれば動き出してから映像と一緒に再生し始める。
+ *   再生中に音の時計が止まったら（出力の機器の切り替えなど）、その間は映像の時計で進め、動き出したら音を映像に合わせ直す
  *
  * そのほか：止めている間に位置を変えると <video> はその位置のコマを出す。serve の動画は HTTP の Range で読む（CORS は要らない）
  */
@@ -62,6 +64,10 @@ const RATE_STEP = 0.03;
 const FADE = 0.002;
 /** 切れ目で裏が区間の頭に着くのを待つ長さの上限（ミリ秒） */
 const HOLD_MS = 250;
+/** 再生し始める前に、止まっている音（AudioContext）が動き出すのを待つ長さの上限（ミリ秒）。動かなければ <video> の音で再生する */
+const RESUME_MS = 1500;
+/** 音の時計がこれだけ進まなければ、音が止まった（出力の機器の立ち上がり・切り替え）とみなす（ミリ秒） */
+const STALL_MS = 120;
 
 type Video = HTMLVideoElement & {
   requestVideoFrameCallback?: (cb: (now: number, meta: { mediaTime: number }) => void) => number;
@@ -83,6 +89,13 @@ export class VideoPlayer implements Player {
   private buf: AudioBuffer | null = null;
   private bufStart = 0;
   private nodes: AudioScheduledSourceNode[] = [];
+  /** 音の出力を止めさせないための無音（止めている間も鳴らしておく） */
+  private keepAlive: AudioScheduledSourceNode | null = null;
+  /** 音の時計が最後に進んだのを見た時刻（AudioContext の時刻と performance.now()） */
+  private ctxSeen = 0;
+  private ctxSeenAt = 0;
+  /** 音の時計が止まっている間（映像の時計で進め、動き出したら音を映像に合わせて鳴らし直す） */
+  private stalled = false;
 
   private playing = false;
   /** 音の時計で再生しているか（false なら <video> の音と時計） */
@@ -121,7 +134,31 @@ export class VideoPlayer implements Player {
     this.front.classList.add('front');
     this.back.muted = true;
     this.el.append(this.back, this.front);
+    // 音の出力は、ユーザーの操作の後でないと動かせないことがある（WebKit）。最初の操作で動かしておく
+    window.addEventListener('pointerdown', this.wake, true);
+    window.addEventListener('keydown', this.wake, true);
   }
+
+  /**
+   * 音を鳴らせる状態にしておく（AudioContext を動かし、無音を鳴らし続ける）。
+   * 止まっている AudioContext・しばらく何も鳴らしていない出力は、動き出すまでに時間がかかり（Bluetooth のイヤホンなどは特に）、
+   * 再生し始めに映像だけが進んで音が遅れて出てくる。開いている間は出力を動かしたままにしておく
+   */
+  private wake = (): void => {
+    const ctx = this.ctx;
+    if (!ctx || ctx.state === 'closed') return;
+    if (ctx.state !== 'running') void ctx.resume().catch(() => undefined);
+    if (this.keepAlive) return;
+    try {
+      const src = ctx.createConstantSource();
+      src.offset.value = 0;
+      src.connect(ctx.destination);
+      src.start();
+      this.keepAlive = src;
+    } catch {
+      // ConstantSourceNode が無い（古い WebView）：無音は鳴らさない
+    }
+  };
 
   private makeVideo(): Video {
     const v = document.createElement('video') as Video;
@@ -193,6 +230,7 @@ export class VideoPlayer implements Player {
     this.ctx ??= new Ctx({ latencyHint: 'interactive' });
     this.buf = await this.ctx.decodeAudioData(data);
     this.bufStart = start;
+    this.wake();
   }
 
   seek(sec: number): void {
@@ -201,6 +239,27 @@ export class VideoPlayer implements Player {
   }
 
   play(plan: Seg[]): void {
+    this.stop();
+    const ctx = this.ctx;
+    if (this.buf && ctx && ctx.state !== 'running' && ctx.state !== 'closed') {
+      // 音がまだ動いていない：動き出すのを待ってから映像と一緒に再生し始める（映像だけが先に進まないように）
+      const seq = this.seq;
+      this.wake();
+      const first = plan[0];
+      if (first && Math.abs(this.front.currentTime - first.s) > 0.04) this.front.currentTime = first.s;
+      this.playing = true;
+      const timeout = new Promise<void>((r) => setTimeout(r, RESUME_MS));
+      void Promise.race([ctx.resume().catch(() => undefined), timeout]).then(() => {
+        if (seq !== this.seq || !this.playing) return;
+        this.start(plan, ctx.state === 'running');
+      });
+      return;
+    }
+    this.start(plan, true);
+  }
+
+  /** useAudio が false なら、読んだ音声があっても <video> の音で再生する */
+  private start(plan: Seg[], useAudio: boolean): void {
     this.stop();
     const dur = Number.isFinite(this.front.duration) ? this.front.duration : Infinity;
     this.plan = plan.map((g) => ({ s: g.s, e: Math.min(g.e, dur) })).filter((g) => g.e > g.s);
@@ -215,7 +274,7 @@ export class VideoPlayer implements Player {
     // 並びがすべて読んだ音声の中にあれば、音の時計で再生する
     const b = this.buf;
     this.audioClock =
-      !!b && !!this.ctx && Number.isFinite(this.total) && this.plan.every((g) => g.s >= this.bufStart - 0.01 && g.e <= this.bufStart + b.duration + 0.01);
+      useAudio && !!b && !!this.ctx && this.ctx.state === 'running' && Number.isFinite(this.total) && this.plan.every((g) => g.s >= this.bufStart - 0.01 && g.e <= this.bufStart + b.duration + 0.01);
     const first = this.plan[0];
     if (Math.abs(this.front.currentTime - first.s) > 0.04) this.front.currentTime = first.s;
     this.front.muted = this.audioClock;
@@ -248,6 +307,9 @@ export class VideoPlayer implements Player {
     const when = ctx.currentTime + AUDIO_LEAD;
     const from = elapsed + AUDIO_LEAD;
     this.t0 = when - from;
+    this.ctxSeen = ctx.currentTime;
+    this.ctxSeenAt = performance.now();
+    this.stalled = false;
     let off = 0;
     for (const g of this.plan) {
       const len = g.e - g.s;
@@ -275,9 +337,31 @@ export class VideoPlayer implements Player {
     if (this.audioClock) {
       if (this.t0 === null) return null;
       const ctx = this.ctx!;
+      const now = performance.now();
+      if (ctx.currentTime > this.ctxSeen) {
+        this.ctxSeen = ctx.currentTime;
+        this.ctxSeenAt = now;
+        if (this.stalled) {
+          // 音が動き出した：映像のいまの位置から音を鳴らし直す（映像を音に合わせて戻すと、止まって見えるため）
+          const at = this.videoElapsed();
+          this.stopAudio();
+          this.startAudio(at);
+          return at;
+        }
+      } else if (now - this.ctxSeenAt > STALL_MS || ctx.state !== 'running') {
+        // 音の時計が止まっている（出力の機器の立ち上がり・切り替え）：その間は映像の時計で進める
+        this.stalled = true;
+        if (ctx.state !== 'running') void ctx.resume().catch(() => undefined);
+      }
+      if (this.stalled) return this.videoElapsed();
       const latency = (ctx as AudioContext & { outputLatency?: number }).outputLatency ?? ctx.baseLatency ?? 0;
       return ctx.currentTime - latency - this.t0;
     }
+    return this.videoElapsed();
+  }
+
+  /** 並びの頭から何秒めか（表の <video> の時刻から） */
+  private videoElapsed(): number {
     const g = this.plan[this.k];
     return startOf(this.plan, this.k) + Math.max(0, Math.min(this.front.currentTime, g.e) - g.s) + (this.front.currentTime >= g.e ? 1e-6 : 0);
   }
@@ -299,7 +383,7 @@ export class VideoPlayer implements Player {
       return;
     }
     if (at.k > this.k) this.enter(at.k, at.t);
-    else if (at.k === this.k && this.audioClock) this.sync(at.t);
+    else if (at.k === this.k && this.audioClock && !this.stalled) this.sync(at.t);
     this.prepareNext(el);
     this.flipOnTime();
     this.onTick?.(at.k < this.k ? this.plan[this.k].s : at.t);
@@ -472,6 +556,14 @@ export class VideoPlayer implements Player {
     this.raf = 0;
     if (this.flipTimer) clearTimeout(this.flipTimer);
     this.flipTimer = 0;
+    this.stopAudio();
+    this.dropCue();
+    this.front.pause();
+    this.front.playbackRate = 1;
+  }
+
+  /** 鳴らすと決めた音をすべて止める */
+  private stopAudio(): void {
     for (const n of this.nodes) {
       try {
         n.stop();
@@ -482,9 +574,7 @@ export class VideoPlayer implements Player {
     }
     this.nodes = [];
     this.t0 = null;
-    this.dropCue();
-    this.front.pause();
-    this.front.playbackRate = 1;
+    this.stalled = false;
   }
 
   pause(): void {
@@ -493,6 +583,14 @@ export class VideoPlayer implements Player {
 
   destroy(): void {
     this.stop();
+    window.removeEventListener('pointerdown', this.wake, true);
+    window.removeEventListener('keydown', this.wake, true);
+    try {
+      this.keepAlive?.stop();
+    } catch {
+      // もう止まった
+    }
+    this.keepAlive = null;
     this.setSource(null);
     void this.ctx?.close();
     this.ctx = null;
