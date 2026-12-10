@@ -45,6 +45,11 @@ jobs:
           cache: npm
       - name: 依存関係のインストール
         run: npm ci
+      # 依存のクレートのコンパイル結果を残し、次から使い回す（保存は main への push のときだけ）
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: src-tauri
+          save-if: true
       - name: 版を決める
         shell: bash
         run: |
