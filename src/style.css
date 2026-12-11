@@ -747,3 +747,36 @@ table.caps {
   white-space: pre-wrap;
   user-select: text;
 }
+
+/* 素材のフォルダ（folders.ts）：1 行に 名前・フォルダ・ボタン */
+.vw .folder-settings {
+  display: block;
+  margin-top: 10px;
+}
+
+.vw .folder-settings .row.folder {
+  display: grid;
+  grid-template-columns: 14em 1fr auto auto;
+  gap: 6px;
+  align-items: center;
+  margin: 4px 0;
+}
+
+.vw .folder-settings .path {
+  overflow-wrap: anywhere;
+}
+
+.vw .folder-settings .path.warn {
+  color: var(--warn, #e0a040);
+}
+
+.vw .folder-settings .image-folders {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  margin: 6px 0;
+}
+
+.vw .folder-settings .image-folders label.sub {
+  opacity: 0.8;
+}
