@@ -12,6 +12,7 @@ import { esc } from '../lib/fmt';
 import { listen } from '@tauri-apps/api/event';
 import { inTauri, restartServe, serveLog, serviceConfig, serviceStatus, setService, type EnvResult, type ServiceStatus } from '../lib/native';
 import { loadPlayerKind, loadScrubAudio, loadSettings, savePlayerKind, saveScrubAudio, saveSettings } from '../lib/settings';
+import { FolderSettingsView } from './folders';
 import { installViewerCss, Pages } from './pages';
 
 export interface HomeHost {
@@ -101,6 +102,7 @@ export class Home {
   private readonly status: HTMLElement;
   private readonly service: HTMLElement;
   private readonly conn: HTMLDetailsElement;
+  private readonly folders: FolderSettingsView;
   readonly pages: Pages;
 
   constructor(private readonly host: HomeHost) {
@@ -139,6 +141,9 @@ export class Home {
     this.status = this.el.querySelector('.status')!;
     this.service = this.el.querySelector('.service')!;
     this.conn = this.el.querySelector('.conn')!;
+    // 素材のフォルダ（serve の設定。変えると serve を起動し直す）
+    this.folders = new FolderSettingsView(() => this.host.api, () => this.reload());
+    this.conn.append(this.folders.el);
     this.pages = new Pages(this.host);
     this.el.querySelector('.crumb-box')!.replaceWith(this.pages.crumb);
     this.el.querySelector('.nav-box')!.replaceWith(this.pages.nav);
@@ -162,6 +167,7 @@ export class Home {
       if (!this.conn.open) return;
       player.value = loadPlayerKind();
       scrub.checked = loadScrubAudio();
+      if (this.host.api) void this.folders.load();
     });
     this.service.querySelector('.restart')!.addEventListener('click', () => void this.restart());
     for (const b of this.el.querySelectorAll('.open-prepare')) b.addEventListener('click', () => this.host.openPrepare());

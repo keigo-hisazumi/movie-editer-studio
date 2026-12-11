@@ -12,6 +12,22 @@ import { httpBytes, httpRequest, type HttpResponse } from './native';
 
 export const TIMEOUT_MS = 15_000;
 
+/** 素材のフォルダ 1 つ（serve の GET /api/settings/folders。変えるのは `shorts setup config <arg> <フォルダ>`） */
+export interface FolderSetting {
+  key: string;
+  arg: string;
+  title: string;
+  /** 設定されたフォルダ（未設定なら空） */
+  path: string;
+  exists: boolean;
+}
+
+export interface FolderSettings {
+  folders: FolderSetting[];
+  /** 画像のフォルダ（image_dir）の中で使うフォルダ。selected が空ならすべて。choices は選べるもの（2 段まで） */
+  image_folders: { selected: string[]; choices: string[]; arg: string };
+}
+
 export class ApiError extends Error {
   constructor(
     readonly status: number,
@@ -219,6 +235,11 @@ export class Api {
   /** 動画 1 本の VideoDoc（無ければ ApiError 404） */
   viewerVideo(name: string): Promise<VideoDoc> {
     return this.call(`/api/viewer/v/${part(name)}`, 'GET', undefined, 60_000);
+  }
+
+  /** 素材のフォルダの設定（BGM・効果音・画像など）と、画像のフォルダの中で使うフォルダ（前の serve は 404） */
+  folderSettings(): Promise<FolderSettings> {
+    return this.call('/api/settings/folders');
   }
 
   /** 出力フォルダ直下の学び（cut_learning.md・short_learning.md） */
