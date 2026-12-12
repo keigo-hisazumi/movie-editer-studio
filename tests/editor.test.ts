@@ -479,6 +479,28 @@ test('区間の音声（serve の /audio）を読んで Player に渡す', async
   expect(fake.bytesUrls).toEqual(['http://127.0.0.1:8765/api/v/20261017/t/2/audio?start=5.000&end=25.000']);
 });
 
+test('音声を読めなければ読み直し、それでも読めなければ次に再生したときに読み直す', async () => {
+  const fake = new FakeServe();
+  fake.bytesFail = 4; // 最初の 3 回（開いたとき）と、再生したときの 1 回目
+  const player = new FakePlayer();
+  const data = structuredClone(TOPIC);
+  data.media.video = '/media/20261017/video';
+  data.media.audio = '/api/v/20261017/t/2/audio';
+  const e = new Editor(fake.api(), '20261017', 2, data, null, { player, dialogs: new FakeDialogs(), audioRetryMs: [0, 1, 1] });
+  open.push(e);
+  await vi.waitFor(() => expect(player.statuses).toEqual(['loading', 'failed']));
+  expect(fake.bytesUrls.length).toBe(3);
+  expect(player.audio).toBeNull();
+  e.play();
+  expect(player.plans.length).toBe(1); // 音声を待たずに再生し始める
+  await vi.waitFor(() => expect(player.audio).not.toBeNull());
+  expect(fake.bytesUrls.length).toBe(5);
+  expect(player.statuses).toEqual(['loading', 'failed', 'loading']);
+  e.pause();
+  e.play();
+  expect(fake.bytesUrls.length).toBe(5); // 読めた後は読み直さない
+});
+
 test('動画の場所：確認用の動画があればそちら、無ければ元動画。どちらも無ければ知らせる', () => {
   const fake = new FakeServe();
   const player = new FakePlayer();

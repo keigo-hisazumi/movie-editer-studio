@@ -114,6 +114,10 @@ export class CodecPlayer implements Player {
   private seq = 0;
   private raf = 0;
   private useAudio = false;
+  /** 音なしで再生し始めた（音を読んでいる・出力が動かない）：音が使えるようになったら途中から鳴らす */
+  private wantAudio = false;
+  private audioState: 'none' | 'loading' | 'failed' = 'none';
+  private lastWake = 0;
   private wallStart = 0;
   private meter: PlayMeter | null = null;
 
@@ -125,6 +129,10 @@ export class CodecPlayer implements Player {
     this.el.append(this.canvas);
     this.g = this.canvas.getContext('2d');
     this.audio.onStall = () => this.meter?.event('audioStall');
+    this.audio.onRenew = (why) => {
+      console.warn('AudioContext を作り直しました', why);
+      void writeLog('音の出力を作り直しました', why).catch(() => undefined);
+    };
   }
 
   get time(): number {
@@ -264,7 +272,26 @@ export class CodecPlayer implements Player {
   async setAudio(data: ArrayBuffer | null, start: number): Promise<void> {
     if (this.fallback) return this.fallback.setAudio(data, start);
     this.pendingAudio = [data, start]; // デコードできなかったときに <video> に任せるため、取っておく
-    await this.audio.setAudio(data && data.slice(0), start);
+    try {
+      await this.audio.setAudio(data && data.slice(0), start);
+      this.audioState = 'none';
+    } catch (e) {
+      this.audioState = 'failed';
+      throw e;
+    }
+  }
+
+  audioStatus(s: 'loading' | 'failed'): void {
+    this.audioState = s;
+    if (s === 'failed' && this.wantAudio && this.playing) this.onMessage?.(this.silentNote());
+  }
+
+  /** 音なしで再生しているときの知らせ */
+  private silentNote(): string {
+    if (this.audio.covers(this.plan)) return '音の出力が動き出すのを待っています（動いたら音が出ます）';
+    if (this.audioState === 'loading') return '音声を読み込んでいます（読めたら音が出ます）';
+    if (this.audioState === 'failed') return '音声を読めなかったため、音なしで再生しています（もう一度再生すると読み直します）';
+    return '音声が無いため、音なしで再生しています';
   }
 
   private makeDecoder(): void {
@@ -599,8 +626,10 @@ export class CodecPlayer implements Player {
       }
       if (seq !== this.seq || !this.playing) return;
       this.useAudio = useAudio;
+      this.wantAudio = !useAudio;
       this.wallStart = performance.now();
       if (useAudio) this.audio.start(this.plan, 0);
+      else this.onMessage?.(this.silentNote());
       this.raf = requestAnimationFrame(this.loop);
     };
     void wait();
@@ -617,6 +646,7 @@ export class CodecPlayer implements Player {
     this.raf = requestAnimationFrame(this.loop);
     const el = this.elapsedNow();
     if (el === null) return;
+    if (this.wantAudio) this.joinAudio(el);
     const at = locate(this.plan, Math.max(0, el));
     if (!at) {
       this.finish();
@@ -628,6 +658,26 @@ export class CodecPlayer implements Player {
     if (!this.pumping) void this.pump();
     this.onTick?.(at.t);
   };
+
+  /**
+   * 音なしで再生し始めた後、音が読めた・出力が動き出したら、いまの位置から音を鳴らし始めて音の時計に切り替える
+   * （前は止めて再生し直すまで音が出なかった）
+   */
+  private joinAudio(el: number): void {
+    if (!this.audio.covers(this.plan)) return;
+    if (!this.audio.running) {
+      const now = performance.now();
+      if (now - this.lastWake > 500) {
+        this.lastWake = now;
+        this.audio.wake();
+      }
+      return;
+    }
+    this.wantAudio = false;
+    this.audio.start(this.plan, Math.max(0, el));
+    this.useAudio = true;
+    this.onMessage?.('');
+  }
 
   private finish(): void {
     const last = this.plan[this.plan.length - 1];
@@ -642,7 +692,9 @@ export class CodecPlayer implements Player {
       this.meter = null;
       if (m.frames > 0) this.onStats?.(m.finish(null));
     }
+    if (this.wantAudio) this.onMessage?.('');
     this.playing = false;
+    this.wantAudio = false;
     this.seq++;
     cancelAnimationFrame(this.raf);
     this.raf = 0;
