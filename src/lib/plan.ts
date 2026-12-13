@@ -13,10 +13,10 @@ export interface Seg {
 /**
  * 元動画のフレーム src から再生する並び。
  * ショートの表示（short）は src の区間の残りと、その後の区間を並びの順に（元動画で隣り合う区間は 1 つにまとめる）。
- * 元動画の表示（source）は src から最後まで（e は Infinity）。src が外した所なら空
+ * 元動画の表示（source）は src から end 秒（トピックの範囲の終わり。無ければ動画の最後）まで。src が外した所・end より後なら空
  */
-export function buildPlan(keeps: Keep[], fps: number, src: number, mode: 'short' | 'source'): Seg[] {
-  if (mode === 'source') return [{ s: src / fps, e: Infinity }];
+export function buildPlan(keeps: Keep[], fps: number, src: number, mode: 'short' | 'source', end = Infinity): Seg[] {
+  if (mode === 'source') return src / fps < end ? [{ s: src / fps, e: end }] : [];
   const i = keepIndexAt(keeps, src);
   if (i < 0) return [];
   const frames: [number, number][] = [[src, keeps[i].end]];

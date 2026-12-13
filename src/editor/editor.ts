@@ -516,10 +516,12 @@ export class Editor {
   play(): void {
     if (!this.data.media?.video && !this.data.media?.['proxy.mp4']) return;
     if (this.mode === 'short' && tl.keepIndexAt(this.keeps, this.src) < 0) this.seek(tl.outToSrc(this.keeps, this.nearestOut()));
+    // 元動画の表示はトピックの範囲の終わりで止まる。終わりにいれば範囲の頭から
+    if (this.mode === 'source' && (this.src + 1) / this.fps > this.data.range[1]) this.seek(this.range[0]);
     this.playing = true;
     this.playKeep = tl.keepIndexAt(this.keeps, this.src);
     if (this.audioLoad === 'failed') this.loadAudio(); // 読めなかった音声を読み直す（読めたら再生の途中から鳴る）
-    this.player.play(buildPlan(this.keeps, this.fps, this.src, this.mode));
+    this.player.play(buildPlan(this.keeps, this.fps, this.src, this.mode, this.data.range[1]));
     this.updatePos();
   }
 
@@ -559,7 +561,7 @@ export class Editor {
       this.pause();
       return;
     }
-    this.player.play(buildPlan(this.keeps, this.fps, this.src, this.mode));
+    this.player.play(buildPlan(this.keeps, this.fps, this.src, this.mode, this.data.range[1]));
   }
 
   // ------------------------------------------------------------ 直す
