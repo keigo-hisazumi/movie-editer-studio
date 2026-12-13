@@ -24,9 +24,8 @@ class FakeCtx {
     this.state = 'closed';
     return Promise.resolve();
   }
-  static durations: number[] = [];
   decodeAudioData() {
-    return Promise.resolve({ duration: FakeCtx.durations.shift() ?? 60 } as AudioBuffer);
+    return Promise.resolve({ duration: 60 } as AudioBuffer);
   }
   createConstantSource() {
     return { offset: { value: 0 }, connect() {}, start() {}, stop() {} };
@@ -46,7 +45,6 @@ afterEach(() => {
   vi.unstubAllGlobals();
   FakeCtx.made = [];
   FakeCtx.stuck = 0;
-  FakeCtx.durations = [];
 });
 
 test('動かない AudioContext は作り直して、読んだ音はそのまま使う', async () => {
@@ -88,27 +86,5 @@ test('元動画の表示：読んだ音声（トピックの区間の前後）�
   const [, offset, dur] = ctx.starts[0];
   expect(offset).toBeCloseTo(30.06, 5); // 130 秒（＋鳴らし始めるまでの余裕）から
   expect(dur).toBeCloseTo(29.94, 5); // 160 秒（読んだ音声の終わり）まで
-  clock.destroy();
-});
-
-test('元動画の表示：読み足した音声は、重なる所を除いて再生中でも鳴らす', async () => {
-  vi.stubGlobal('AudioContext', FakeCtx);
-  const clock = new AudioClock();
-  FakeCtx.durations = [60, 120];
-  await clock.setAudio(new ArrayBuffer(8), 100); // 100〜160 秒
-  expect(await clock.ready(5)).toBe(true);
-  clock.start([{ s: 130, e: 3600 }], 0);
-  const ctx = FakeCtx.made[0];
-  expect(ctx.starts.length).toBe(1);
-  await clock.addAudio(new ArrayBuffer(8), 150); // 150〜270 秒を読み足す。150〜160 は読んだ音声と重なる
-  expect(clock.loadedRanges).toEqual([
-    [100, 160],
-    [160, 270],
-  ]);
-  expect(ctx.starts.length).toBe(2);
-  const [when, offset, dur] = ctx.starts[1];
-  expect(when).toBeCloseTo(30, 5); // 並びの 30 秒め（元動画の 160 秒）から
-  expect(offset).toBeCloseTo(10, 5); // 読み足した音声の 10 秒め
-  expect(dur).toBeCloseTo(110, 5);
   clock.destroy();
 });

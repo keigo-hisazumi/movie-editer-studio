@@ -23,12 +23,6 @@ export interface Player {
   setSource(url: string | null): void;
   /** 区間の切れ目で途切れずに鳴らす音声（WAV など）。start は元動画の何秒からの音か。null でやめる */
   setAudio(data: ArrayBuffer | null, start: number): Promise<void>;
-  /**
-   * 元動画の表示で、読んだ音声の外を再生するときに読み足す音声（Web Audio だけで音を鳴らす Player だけ）。
-   * audioRanges は読んだ音声の区間（元動画の秒）。null なら読み足さなくてよい（<video> の音で鳴らす）
-   */
-  addAudio?(data: ArrayBuffer, start: number): Promise<void>;
-  audioRanges?(): [number, number][] | null;
   /** 音声を読んでいる（loading）・読めなかった（failed）。音なしで再生するときの知らせに使う */
   audioStatus?(s: 'loading' | 'failed'): void;
   /** いまの時刻（秒） */
