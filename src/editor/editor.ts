@@ -68,6 +68,10 @@ const HELP =
 const SCRUB_SEC = 0.08;
 /** 音声を読めなかったときに読み直すまでの待ち（ミリ秒。最初は 0） */
 const AUDIO_RETRY_MS = [0, 1000, 3000];
+/** 元動画の表示で、再生している所からこれだけ先までの音声を読んでおく（秒） */
+const AUDIO_AHEAD_SEC = 30;
+/** 元動画の表示で、一度に読み足す音声の長さ（秒。48kHz・モノラルで 1 分 5.5MB ほど） */
+const AUDIO_CHUNK_SEC = 120;
 
 
 function h<K extends keyof HTMLElementTagNameMap>(tag: K, props: Partial<HTMLElementTagNameMap[K]> = {}, ...kids: (Node | string)[]): HTMLElementTagNameMap[K] {
@@ -110,6 +114,9 @@ export class Editor {
   /** 区間の音声（serve の /audio）を読んでいるか */
   private audioLoad: 'none' | 'loading' | 'ok' | 'failed' = 'none';
   private closed = false;
+  /** 元動画の表示で音声を読み足している */
+  private extending = false;
+  private extendRetryAt = 0;
 
   private readonly dialogs: Dialogs;
   /** ショートが作成済みか（ボタンを「ショートを作り直す」にし、作る前に確かめる） */
@@ -304,6 +311,44 @@ export class Editor {
       );
     };
     void attempt();
+  }
+
+  /**
+   * 元動画の表示で、sec 秒から AUDIO_AHEAD_SEC 秒先までに読んでいない所があれば、そこから AUDIO_CHUNK_SEC 秒の音声を読み足す
+   * （トピックの区間の外も音を出す。動画全体の音声は大きいので、再生する所だけ少しずつ読む）
+   */
+  private extendAudio(sec: number): void {
+    const path = this.data.media?.audio;
+    const ranges = this.player.audioRanges?.();
+    if (!path || !ranges || !this.player.addAudio || this.audioLoad !== 'ok' || this.extending) return;
+    if (performance.now() < this.extendRetryAt) return;
+    // sec から先で、読んだ音声に入っていない最初の所
+    let p = Math.max(0, sec);
+    for (let moved = true; moved; ) {
+      moved = false;
+      for (const [a, b] of ranges) {
+        if (a <= p + 0.05 && b > p) {
+          p = b;
+          moved = true;
+        }
+      }
+    }
+    if (p >= sec + AUDIO_AHEAD_SEC) return;
+    const next = Math.min(...ranges.map(([a]) => a).filter((a) => a > p), p + AUDIO_CHUNK_SEC);
+    if (next - p < 0.1) return;
+    this.extending = true;
+    this.player.audioStatus?.('loading');
+    void this.api
+      .bytes(`${path}?start=${p.toFixed(3)}&end=${next.toFixed(3)}`)
+      .then((data) => (this.closed ? undefined : this.player.addAudio?.(data, p)))
+      .catch((e: unknown) => {
+        console.warn('音声を読み足せません', e);
+        this.extendRetryAt = performance.now() + 3000;
+        if (!this.closed) this.player.audioStatus?.('failed');
+      })
+      .finally(() => {
+        this.extending = false;
+      });
   }
 
   destroy(): void {
@@ -520,12 +565,14 @@ export class Editor {
     this.playKeep = tl.keepIndexAt(this.keeps, this.src);
     if (this.audioLoad === 'failed') this.loadAudio(); // 読めなかった音声を読み直す（読めたら再生の途中から鳴る）
     this.player.play(buildPlan(this.keeps, this.fps, this.src, this.mode));
+    if (this.mode === 'source') this.extendAudio(this.src / this.fps);
     this.updatePos();
   }
 
   /** 再生中に、いまの時刻（元動画の秒）が届いた。区間の切れ目は Player が並びどおりにつなぐ */
   tick(sec: number): void {
     if (!this.playing) return;
+    if (this.mode === 'source') this.extendAudio(sec);
     const f = Math.floor(sec * this.fps + 1e-6);
     const i = tl.keepIndexAt(this.keeps, f);
     if (i >= 0) this.playKeep = i;

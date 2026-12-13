@@ -55,10 +55,26 @@ export function playGrain(
   return src;
 }
 
+interface Clip {
+  /** buf の頭が元動画の何秒か */
+  start: number;
+  /** 鳴らすのはここから（元動画の秒。前に読んだ音声と重なる分は鳴らさない） */
+  from: number;
+  /** 鳴らすのはここまで（元動画の秒。ほかの音声と重ならないように切る） */
+  e: number;
+  buf: AudioBuffer;
+}
+
+/** 読み足した音声をいくつまで取っておくか（古いものから捨てる） */
+const MAX_EXTRA = 6;
+
 export class AudioClock {
   private ctx: AudioContext | null = null;
-  private buf: AudioBuffer | null = null;
-  private bufStart = 0;
+  /**
+   * 読んだ音声（元動画の start 秒から e 秒までの所を鳴らす）。いちばん前がトピックの区間の音声、後は元動画の表示で
+   * 区間の外を再生したときに読み足したもの。重ならないように e で切る
+   */
+  private clips: Clip[] = [];
   private nodes: AudioScheduledSourceNode[] = [];
   private keepAlive: AudioScheduledSourceNode | null = null;
   private plan: Seg[] = [];
@@ -111,7 +127,7 @@ export class AudioClock {
 
   async setAudio(data: ArrayBuffer | null, start: number): Promise<void> {
     if (!data) {
-      this.buf = null;
+      this.clips = [];
       return;
     }
     if (this.destroyed) return;
@@ -120,19 +136,46 @@ export class AudioClock {
     if (!ctx) return;
     const buf = await ctx.decodeAudioData(data);
     if (this.destroyed) return; // 読んでいる間に閉じた
-    this.buf = buf;
-    this.bufStart = start;
+    this.clips = [{ start, from: start, e: start + buf.duration, buf }];
     this.wake();
+  }
+
+  /**
+   * 音声を読み足す（元動画の表示で、トピックの区間の外を再生するとき）。すでに読んだ所と重なる分は鳴らさない。
+   * 再生中なら、足した所を鳴らす時刻もすぐ決める
+   */
+  async addAudio(data: ArrayBuffer, start: number): Promise<void> {
+    const ctx = this.ctx ?? (this.ctx = this.makeContext());
+    if (!ctx || this.destroyed) return;
+    const buf = await ctx.decodeAudioData(data);
+    if (this.destroyed) return;
+    let s = start;
+    let e = start + buf.duration;
+    for (const c of this.clips) {
+      if (c.start <= s && c.e > s) s = c.e;
+      if (c.start > s && c.start < e) e = c.start;
+    }
+    if (e - s < 0.05) return;
+    const clip: Clip = { start, from: s, e, buf };
+    if (this.clips.length > MAX_EXTRA) this.clips.splice(1, 1);
+    this.clips.push(clip);
+    this.wake();
+    if (this.t0 !== null && !this.stalledAt && this.ctx === ctx) this.scheduleClip(clip, (this.elapsed() ?? 0) + LEAD);
+  }
+
+  /** 読んだ音声の、元動画の秒の区間（重ならないように切ったもの） */
+  get loadedRanges(): [number, number][] {
+    return this.clips.map((c) => [c.from, c.e]);
   }
 
   /** 音を読み終えたか */
   get loaded(): boolean {
-    return !!this.buf;
+    return this.clips.length > 0;
   }
 
   /** 音を読み終えていて、AudioContext が動いているか */
   get running(): boolean {
-    return !!this.buf && this.ctx?.state === 'running';
+    return this.clips.length > 0 && this.ctx?.state === 'running';
   }
 
   /**
@@ -160,15 +203,14 @@ export class AudioClock {
 
   /** つまみ（スクラブ）の音 */
   scrub(sec: number, len: number): void {
-    if (this.ctx && this.buf && this.t0 === null) this.grain = playGrain(this.ctx, this.buf, this.bufStart, sec, len, this.grain);
+    const c = this.clips.find((c) => sec >= c.from && sec + len <= c.e);
+    if (this.ctx && c && this.t0 === null) this.grain = playGrain(this.ctx, c.buf, c.start, sec, len, this.grain);
   }
 
   /** 並びが読んだ音声と重なるか（重ならなければ音の時計を使わず、壁の時計で再生する。重なれば、外の所は音なしで時計は進める） */
   covers(plan: Seg[]): boolean {
-    const b = this.buf;
-    if (!b || !this.ctx) return false;
-    const end = this.bufStart + b.duration;
-    return plan.some((g) => g.e > this.bufStart + 0.01 && g.s < end - 0.01);
+    if (!this.ctx) return false;
+    return this.clips.some((c) => plan.some((g) => g.e > c.from + 0.01 && g.s < c.e - 0.01));
   }
 
   /** 音の出力が動き出すのを待つ（timeoutMs まで）。動いていれば true */
@@ -196,36 +238,41 @@ export class AudioClock {
 
   private schedule(elapsed: number): void {
     const ctx = this.ctx!;
-    const buf = this.buf!;
     const when = ctx.currentTime + LEAD;
     const from = elapsed + LEAD;
     this.t0 = when - from;
     this.seen = ctx.currentTime;
     this.seenAt = performance.now();
     this.stalledAt = null;
-    const bufEnd = this.bufStart + buf.duration;
+    for (const c of this.clips) this.scheduleClip(c, from);
+  }
+
+  /** 読んだ音声 c のうち、並びの頭から from 秒より後に鳴る所を鳴らす（外の所は音なし。時計はそのまま進む） */
+  private scheduleClip(c: Clip, from: number): void {
+    const ctx = this.ctx!;
+    const t0 = this.t0!;
+    const lo = c.from;
     let off = 0;
     for (const g of this.plan) {
       const off0 = off;
       off += g.e - g.s;
-      // 読んだ音声の中にある所だけ鳴らす（元動画の表示でトピックの区間の外まで再生したときは、外は音なし。時計はそのまま進む）
-      const cs = Math.max(g.s, this.bufStart);
-      const ce = Math.min(g.e, bufEnd);
+      const cs = Math.max(g.s, lo);
+      const ce = Math.min(g.e, c.e);
       if (ce <= cs) continue;
       const a = Math.max(from, off0 + (cs - g.s));
       const b = off0 + (ce - g.s);
       if (b <= a) continue;
       const src = ctx.createBufferSource();
-      src.buffer = buf;
+      src.buffer = c.buf;
       const gain = ctx.createGain();
-      const start = this.t0 + a;
-      const end = this.t0 + b;
+      const start = t0 + a;
+      const end = t0 + b;
       gain.gain.setValueAtTime(0, start);
       gain.gain.linearRampToValueAtTime(1, start + FADE);
       gain.gain.setValueAtTime(1, Math.max(start + FADE, end - FADE));
       gain.gain.linearRampToValueAtTime(0, end);
       src.connect(gain).connect(ctx.destination);
-      src.start(start, g.s + (a - off0) - this.bufStart, b - a);
+      src.start(start, g.s + (a - off0) - c.start, b - a);
       this.nodes.push(src);
     }
   }
@@ -233,7 +280,7 @@ export class AudioClock {
   /** 並びの頭から何秒めか（鳴らし始める前は 0 より前の値） */
   elapsed(): number | null {
     const ctx = this.ctx;
-    if (!ctx || this.t0 === null || !this.buf) return null;
+    if (!ctx || this.t0 === null || !this.clips.length) return null;
     const now = performance.now();
     if (ctx.currentTime > this.seen) {
       this.seen = ctx.currentTime;

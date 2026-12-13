@@ -281,6 +281,16 @@ export class CodecPlayer implements Player {
     }
   }
 
+  async addAudio(data: ArrayBuffer, start: number): Promise<void> {
+    if (this.fallback) return;
+    await this.audio.addAudio(data, start);
+    this.audioState = 'none';
+  }
+
+  audioRanges(): [number, number][] | null {
+    return this.fallback ? null : this.audio.loadedRanges;
+  }
+
   audioStatus(s: 'loading' | 'failed'): void {
     this.audioState = s;
     if (s === 'failed' && this.wantAudio && this.playing) this.onMessage?.(this.silentNote());

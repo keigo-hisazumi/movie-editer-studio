@@ -161,6 +161,8 @@ export class FakePlayer implements Player {
     this.scrubs.push([sec, len]);
   }
   statuses: string[] = [];
+  addAudio?: (data: ArrayBuffer, start: number) => Promise<void>;
+  audioRanges?: () => [number, number][] | null;
   audioStatus(s: 'loading' | 'failed') {
     this.statuses.push(s);
   }

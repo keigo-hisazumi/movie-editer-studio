@@ -501,6 +501,31 @@ test('音声を読めなければ読み直し、それでも読めなければ�
   expect(fake.bytesUrls.length).toBe(5); // 読めた後は読み直さない
 });
 
+test('元動画の表示：トピックの区間の外へ再生を続けると、先の音声を読み足す', async () => {
+  const fake = new FakeServe();
+  const player = new FakePlayer();
+  const ranges: [number, number][] = [];
+  player.audioRanges = () => ranges;
+  player.addAudio = async (_d: ArrayBuffer, start: number) => void ranges.push([start, start + 120]);
+  const data = structuredClone(TOPIC);
+  data.media.video = '/media/20261017/video';
+  data.media.audio = '/api/v/20261017/t/2/audio';
+  const e = new Editor(fake.api(), '20261017', 2, data, null, { player, dialogs: new FakeDialogs() });
+  open.push(e);
+  await vi.waitFor(() => expect(player.audio).not.toBeNull());
+  ranges.push([5, 25]); // トピックの区間の音声
+  e.setMode('source');
+  e.seek(20 * 30);
+  e.play();
+  await vi.waitFor(() => expect(ranges.length).toBe(2));
+  expect(fake.bytesUrls.at(-1)).toBe('http://127.0.0.1:8765/api/v/20261017/t/2/audio?start=25.000&end=145.000');
+  e.tick(100); // まだ 30 秒先まで読んである
+  expect(fake.bytesUrls.length).toBe(2);
+  e.tick(120);
+  await vi.waitFor(() => expect(ranges.length).toBe(3));
+  expect(fake.bytesUrls.at(-1)).toBe('http://127.0.0.1:8765/api/v/20261017/t/2/audio?start=145.000&end=265.000');
+});
+
 test('動画の場所：確認用の動画があればそちら、無ければ元動画。どちらも無ければ知らせる', () => {
   const fake = new FakeServe();
   const player = new FakePlayer();
