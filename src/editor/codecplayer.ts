@@ -291,7 +291,7 @@ export class CodecPlayer implements Player {
     if (this.audio.covers(this.plan)) return '音の出力が動き出すのを待っています（動いたら音が出ます）';
     if (this.audioState === 'loading') return '音声を読み込んでいます（読めたら音が出ます）';
     if (this.audioState === 'failed') return '音声を読めなかったため、音なしで再生しています（もう一度再生すると読み直します）';
-    return '音声が無いため、音なしで再生しています';
+    return this.audio.loaded ? '読み込んだ音声（トピックの区間の前後 30 秒まで）の外なので、音なしで再生しています' : '音声が無いため、音なしで再生しています';
   }
 
   private makeDecoder(): void {

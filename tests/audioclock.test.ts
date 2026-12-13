@@ -30,8 +30,10 @@ class FakeCtx {
   createConstantSource() {
     return { offset: { value: 0 }, connect() {}, start() {}, stop() {} };
   }
+  starts: number[][] = [];
   createBufferSource() {
-    return { buffer: null, connect: (g: unknown) => g, start() {}, stop() {}, disconnect() {} };
+    const starts = this.starts;
+    return { buffer: null, connect: (g: unknown) => g, start: (...a: number[]) => void starts.push(a), stop() {}, disconnect() {} };
   }
   createGain() {
     const g = { gain: { setValueAtTime() {}, linearRampToValueAtTime() {} }, connect: () => g };
@@ -68,4 +70,21 @@ test('閉じた後に音声を読み終えても、AudioContext を作らない'
   await clock.setAudio(new ArrayBuffer(8), 0);
   expect(FakeCtx.made.length).toBe(0);
   expect(clock.running).toBe(false);
+});
+
+test('元動画の表示：読んだ音声（トピックの区間の前後）の外まで再生しても、中の所は鳴らす', async () => {
+  vi.stubGlobal('AudioContext', FakeCtx);
+  const clock = new AudioClock();
+  await clock.setAudio(new ArrayBuffer(8), 100); // 100〜160 秒の音声
+  expect(await clock.ready(5)).toBe(true);
+  const plan = [{ s: 130, e: 3600 }]; // 元動画の表示は終わりまで
+  expect(clock.covers(plan)).toBe(true);
+  expect(clock.covers([{ s: 200, e: 3600 }])).toBe(false);
+  clock.start(plan, 0);
+  const ctx = FakeCtx.made[0];
+  expect(ctx.starts.length).toBe(1);
+  const [, offset, dur] = ctx.starts[0];
+  expect(offset).toBeCloseTo(30.06, 5); // 130 秒（＋鳴らし始めるまでの余裕）から
+  expect(dur).toBeCloseTo(29.94, 5); // 160 秒（読んだ音声の終わり）まで
+  clock.destroy();
 });

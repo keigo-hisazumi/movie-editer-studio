@@ -458,13 +458,18 @@ test('ショートの再生：いまの位置からの並び（区間の順。�
   expect(e.src).toBe(699);
 });
 
-test('元動画の表示の再生は、いまの位置から最後まで', () => {
+test('元動画の表示の再生は、いまの位置からトピックの範囲の終わりまで。終わりにいれば範囲の頭から', () => {
   const { e, player } = make();
   e.data.media.video = '/media/20261017/video';
   e.setMode('source');
   e.seek(450);
   e.play();
-  expect(player.plans.at(-1)).toEqual([{ s: 15, e: Infinity }]);
+  expect(player.plans.at(-1)).toEqual([{ s: 15, e: 25 }]);
+  player.onEnded?.();
+  expect(e.playing).toBe(false);
+  e.seek(750);
+  e.play();
+  expect(player.plans.at(-1)).toEqual([{ s: 5, e: 25 }]);
 });
 
 test('区間の音声（serve の /audio）を読んで Player に渡す', async () => {

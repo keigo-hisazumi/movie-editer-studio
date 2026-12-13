@@ -14,6 +14,8 @@ test('並び：いまの区間の残りと後の区間。元動画で隣り合�
   ]);
   expect(buildPlan(keeps, 30, 100, 'short')).toEqual([]); // 外した所
   expect(buildPlan(keeps, 30, 100, 'source')).toEqual([{ s: 100 / 30, e: Infinity }]);
+  expect(buildPlan(keeps, 30, 100, 'source', 10)).toEqual([{ s: 100 / 30, e: 10 }]); // トピックの範囲の終わりで止める
+  expect(buildPlan(keeps, 30, 300, 'source', 10)).toEqual([]);
 });
 
 test('並びの頭から何秒め → 区間と元動画の秒', () => {
