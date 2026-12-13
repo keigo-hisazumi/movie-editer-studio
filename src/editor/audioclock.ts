@@ -125,6 +125,11 @@ export class AudioClock {
     this.wake();
   }
 
+  /** 音を読み終えたか */
+  get loaded(): boolean {
+    return !!this.buf;
+  }
+
   /** 音を読み終えていて、AudioContext が動いているか */
   get running(): boolean {
     return !!this.buf && this.ctx?.state === 'running';
@@ -158,10 +163,12 @@ export class AudioClock {
     if (this.ctx && this.buf && this.t0 === null) this.grain = playGrain(this.ctx, this.buf, this.bufStart, sec, len, this.grain);
   }
 
-  /** 並びがすべて読んだ音声の中にあるか（無ければ音を鳴らさず、壁の時計で再生する） */
+  /** 並びが読んだ音声と重なるか（重ならなければ音の時計を使わず、壁の時計で再生する。重なれば、外の所は音なしで時計は進める） */
   covers(plan: Seg[]): boolean {
     const b = this.buf;
-    return !!b && !!this.ctx && plan.every((g) => g.s >= this.bufStart - 0.01 && g.e <= this.bufStart + b.duration + 0.01);
+    if (!b || !this.ctx) return false;
+    const end = this.bufStart + b.duration;
+    return plan.some((g) => g.e > this.bufStart + 0.01 && g.s < end - 0.01);
   }
 
   /** 音の出力が動き出すのを待つ（timeoutMs まで）。動いていれば true */
@@ -196,12 +203,17 @@ export class AudioClock {
     this.seen = ctx.currentTime;
     this.seenAt = performance.now();
     this.stalledAt = null;
+    const bufEnd = this.bufStart + buf.duration;
     let off = 0;
     for (const g of this.plan) {
-      const len = g.e - g.s;
-      const a = Math.max(from, off);
-      const b = off + len;
-      off = b;
+      const off0 = off;
+      off += g.e - g.s;
+      // 読んだ音声の中にある所だけ鳴らす（元動画の表示でトピックの区間の外まで再生したときは、外は音なし。時計はそのまま進む）
+      const cs = Math.max(g.s, this.bufStart);
+      const ce = Math.min(g.e, bufEnd);
+      if (ce <= cs) continue;
+      const a = Math.max(from, off0 + (cs - g.s));
+      const b = off0 + (ce - g.s);
       if (b <= a) continue;
       const src = ctx.createBufferSource();
       src.buffer = buf;
@@ -213,7 +225,7 @@ export class AudioClock {
       gain.gain.setValueAtTime(1, Math.max(start + FADE, end - FADE));
       gain.gain.linearRampToValueAtTime(0, end);
       src.connect(gain).connect(ctx.destination);
-      src.start(start, g.s + (a - (b - len)) - this.bufStart, b - a);
+      src.start(start, g.s + (a - off0) - this.bufStart, b - a);
       this.nodes.push(src);
     }
   }
