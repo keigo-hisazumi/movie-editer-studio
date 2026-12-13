@@ -18,7 +18,7 @@ import type { Caption, Edge, Keep } from '../lib/timeline';
 import { buildPlan } from '../lib/plan';
 import { validate } from '../lib/validate';
 import { domDialogs, isOpen, type Dialogs } from '../ui/dialogs';
-import { openExternal } from '../lib/native';
+import { openExternal, writeLog } from '../lib/native';
 import { statsDetail, statsLine } from './meter';
 import { VideoPlayer, type Player } from './player';
 import { CodecPlayer } from './codecplayer';
@@ -49,6 +49,8 @@ export interface EditorOptions {
   premierePollMs?: number;
   /** ショートの依頼（serve の依頼の列）を見に行く間隔（ミリ秒） */
   jobPollMs?: number;
+  /** 音声を読めなかったときに読み直すまでの待ち（ミリ秒。テスト用） */
+  audioRetryMs?: number[];
   /** 作ったショートの Premiere のプロジェクトを開く（既定は OS で開く。Mac だけ） */
   openFile?: (path: string) => Promise<void>;
 }
@@ -64,6 +66,8 @@ const HELP =
 
 /** つまみ（タイムラインのクリック・ドラッグ）で鳴らす音の長さ（秒）。1 コマずつの移動は 2 コマ分 */
 const SCRUB_SEC = 0.08;
+/** 音声を読めなかったときに読み直すまでの待ち（ミリ秒。最初は 0） */
+const AUDIO_RETRY_MS = [0, 1000, 3000];
 
 
 function h<K extends keyof HTMLElementTagNameMap>(tag: K, props: Partial<HTMLElementTagNameMap[K]> = {}, ...kids: (Node | string)[]): HTMLElementTagNameMap[K] {
@@ -103,6 +107,9 @@ export class Editor {
   private editStart: { caps: Caption[]; undo: number; dirty: boolean } | null = null;
   subText = ''; // 動画の上に出している字幕
   message = ''; // 動画が無い・再生できないときの知らせ
+  /** 区間の音声（serve の /audio）を読んでいるか */
+  private audioLoad: 'none' | 'loading' | 'ok' | 'failed' = 'none';
+  private closed = false;
 
   private readonly dialogs: Dialogs;
   /** ショートが作成済みか（ボタンを「ショートを作り直す」にし、作る前に確かめる） */
@@ -263,19 +270,44 @@ export class Editor {
 
   /**
    * 区間の切れ目で途切れずに鳴らす音声を読む（トピックの区間。serve が処理済みの声か元動画の音声を切り出す）。
-   * 読めなければ（前の serve など）<video> の音のまま再生する
+   * 読めなければ少し待って読み直す（serve が忙しい・元動画のドライブが眠っていた、など）。それでも読めなければ
+   * 次に再生したときに読み直す（前は開き直すまで音が出なかった。WebCodecs の再生は <video> の音を使えない）
    */
   private loadAudio(): void {
     const path = this.data.media?.audio;
-    if (!path) return;
+    if (!path || this.audioLoad === 'loading' || this.audioLoad === 'ok') return;
     const [lo, hi] = this.data.range; // 秒
-    this.api
-      .bytes(`${path}?start=${lo.toFixed(3)}&end=${hi.toFixed(3)}`)
-      .then((data) => this.player.setAudio(data, lo))
-      .catch((e: unknown) => console.warn('音声を読めません（<video> の音で再生します）', e));
+    this.audioLoad = 'loading';
+    this.player.audioStatus?.('loading');
+    const url = `${path}?start=${lo.toFixed(3)}&end=${hi.toFixed(3)}`;
+    const attempt = async (): Promise<void> => {
+      let last: unknown = null;
+      for (const wait of this.opts.audioRetryMs ?? AUDIO_RETRY_MS) {
+        if (wait) await new Promise((r) => setTimeout(r, wait));
+        if (this.closed) return;
+        try {
+          const data = await this.api.bytes(url);
+          if (this.closed) return;
+          await this.player.setAudio(data, lo);
+          this.audioLoad = 'ok';
+          return;
+        } catch (e) {
+          last = e;
+          console.warn('音声を読めません', e);
+        }
+      }
+      if (this.closed) return;
+      this.audioLoad = 'failed';
+      this.player.audioStatus?.('failed');
+      void writeLog('音声を読めませんでした', `${this.name} topic ${this.topic}\n${url}\n${String(last instanceof Error ? last.message : last)}`).catch(
+        () => undefined,
+      );
+    };
+    void attempt();
   }
 
   destroy(): void {
+    this.closed = true;
     window.removeEventListener('keydown', this.onKey, true);
     this.pause();
     this.player.destroy();
@@ -486,6 +518,7 @@ export class Editor {
     if (this.mode === 'short' && tl.keepIndexAt(this.keeps, this.src) < 0) this.seek(tl.outToSrc(this.keeps, this.nearestOut()));
     this.playing = true;
     this.playKeep = tl.keepIndexAt(this.keeps, this.src);
+    if (this.audioLoad === 'failed') this.loadAudio(); // 読めなかった音声を読み直す（読めたら再生の途中から鳴る）
     this.player.play(buildPlan(this.keeps, this.fps, this.src, this.mode));
     this.updatePos();
   }

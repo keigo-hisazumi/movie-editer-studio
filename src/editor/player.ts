@@ -23,6 +23,8 @@ export interface Player {
   setSource(url: string | null): void;
   /** 区間の切れ目で途切れずに鳴らす音声（WAV など）。start は元動画の何秒からの音か。null でやめる */
   setAudio(data: ArrayBuffer | null, start: number): Promise<void>;
+  /** 音声を読んでいる（loading）・読めなかった（failed）。音なしで再生するときの知らせに使う */
+  audioStatus?(s: 'loading' | 'failed'): void;
   /** いまの時刻（秒） */
   readonly time: number;
   /** 動画の大きさ（読み込む前は 0） */
@@ -109,6 +111,7 @@ export class VideoPlayer implements Player {
   private grain: AudioScheduledSourceNode | null = null;
   /** 音の出力を止めさせないための無音（止めている間も鳴らしておく） */
   private keepAlive: AudioScheduledSourceNode | null = null;
+  private destroyed = false;
   /** 音の時計が最後に進んだのを見た時刻（AudioContext の時刻と performance.now()） */
   private ctxSeen = 0;
   private ctxSeenAt = 0;
@@ -252,9 +255,11 @@ export class VideoPlayer implements Player {
       return;
     }
     const Ctx = window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-    if (!Ctx) return;
+    if (!Ctx || this.destroyed) return;
     this.ctx ??= new Ctx({ latencyHint: 'interactive' });
-    this.buf = await this.ctx.decodeAudioData(data);
+    const buf = await this.ctx.decodeAudioData(data);
+    if (this.destroyed) return; // 読んでいる間に閉じた（閉じた後に AudioContext を作り直さない）
+    this.buf = buf;
     this.bufStart = start;
     this.wake();
   }
@@ -658,6 +663,7 @@ export class VideoPlayer implements Player {
   }
 
   destroy(): void {
+    this.destroyed = true;
     this.stop();
     window.removeEventListener('pointerdown', this.wake, true);
     window.removeEventListener('keydown', this.wake, true);

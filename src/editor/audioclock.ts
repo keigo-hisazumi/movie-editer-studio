@@ -5,6 +5,7 @@
  * - 再生中の位置は、この音が実際に進んだ時刻で決める（音が時計。filmcraft と同じ）
  * - 開いている間は音の出力を動かしたままにする（無音を鳴らす）。止まっていた出力は動き出すまで時間がかかるため
  * - 音の時計が止まったら（出力の機器の切り替えなど）、その間は壁の時計で進め、動き出したら音をいまの位置から鳴らし直す
+ * - AudioContext が動かないまま（resume しても running にならない・時刻が進まない）なら、作り直す。読んだ音（AudioBuffer）はそのまま使える
  */
 import { startOf, type Seg } from '../lib/plan';
 
@@ -14,6 +15,12 @@ const LEAD = 0.06;
 const FADE = 0.002;
 /** 音の時計がこれだけ進まなければ、止まったとみなす（ミリ秒） */
 const STALL_MS = 120;
+/**
+ * 音の時計がこれだけ止まったままなら、AudioContext を作り直す（ミリ秒）。
+ * 出力の機器が変わった・スリープから戻ったなどで、WebKit の AudioContext が resume しても動かないままになることがある
+ * （一覧に戻って開き直すと音が出る＝新しい AudioContext なら動く）
+ */
+const RENEW_MS = 1500;
 
 /**
  * つまみ（スクラブ）の音：元動画の sec 秒の所の音を len 秒だけ鳴らす（前に鳴らしたものは止める。filmcraft の Audio During Scrubbing）。
@@ -61,8 +68,13 @@ export class AudioClock {
   private seenAt = 0;
   private stalledAt: { el: number; wall: number } | null = null;
   private grain: AudioScheduledSourceNode | null = null;
+  /** 最後に AudioContext を作り直した時刻（performance.now()） */
+  private renewedAt = 0;
+  private destroyed = false;
   /** 音が止まったとき（再生の記録に数える） */
   onStall: (() => void) | null = null;
+  /** AudioContext を作り直したとき（記録に残す） */
+  onRenew: ((why: string) => void) | null = null;
 
   constructor() {
     window.addEventListener('pointerdown', this.wake, true);
@@ -86,17 +98,59 @@ export class AudioClock {
     }
   };
 
+  private makeContext(): AudioContext | null {
+    const Ctx = window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (!Ctx || this.destroyed) return null;
+    const ctx = new Ctx({ latencyHint: 'interactive' });
+    // 止められた（ほかのアプリが音を使った・スリープなど）ら、すぐ動かし直す
+    ctx.onstatechange = () => {
+      if (ctx === this.ctx && ctx.state !== 'running' && ctx.state !== 'closed') void ctx.resume().catch(() => undefined);
+    };
+    return ctx;
+  }
+
   async setAudio(data: ArrayBuffer | null, start: number): Promise<void> {
     if (!data) {
       this.buf = null;
       return;
     }
-    const Ctx = window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-    if (!Ctx) return;
-    this.ctx ??= new Ctx({ latencyHint: 'interactive' });
-    this.buf = await this.ctx.decodeAudioData(data);
+    if (this.destroyed) return;
+    this.ctx ??= this.makeContext();
+    const ctx = this.ctx;
+    if (!ctx) return;
+    const buf = await ctx.decodeAudioData(data);
+    if (this.destroyed) return; // 読んでいる間に閉じた
+    this.buf = buf;
     this.bufStart = start;
     this.wake();
+  }
+
+  /** 音を読み終えていて、AudioContext が動いているか */
+  get running(): boolean {
+    return !!this.buf && this.ctx?.state === 'running';
+  }
+
+  /**
+   * AudioContext を作り直す（いまのものが動かないとき）。読んだ音はそのまま使う。
+   * 鳴らしていた音は止めるので、鳴らし直すのは呼んだ側
+   */
+  private renew(why: string): void {
+    const old = this.ctx;
+    if (!old || this.destroyed) return;
+    this.renewedAt = performance.now();
+    this.stopNodes();
+    try {
+      this.keepAlive?.stop();
+    } catch {
+      // もう止まった
+    }
+    this.keepAlive = null;
+    this.grain = null;
+    old.onstatechange = null;
+    void old.close().catch(() => undefined);
+    this.ctx = this.makeContext();
+    this.wake();
+    this.onRenew?.(why);
   }
 
   /** つまみ（スクラブ）の音 */
@@ -112,12 +166,18 @@ export class AudioClock {
 
   /** 音の出力が動き出すのを待つ（timeoutMs まで）。動いていれば true */
   async ready(timeoutMs: number): Promise<boolean> {
-    const ctx = this.ctx;
-    if (!ctx) return false;
-    if (ctx.state === 'running') return true;
-    this.wake();
-    await Promise.race([ctx.resume().catch(() => undefined), new Promise((r) => setTimeout(r, timeoutMs))]);
-    return (ctx.state as AudioContextState) === 'running'; // resume で変わる（型の上では絞られたまま）
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const ctx = this.ctx;
+      if (!ctx) return false;
+      if (ctx.state === 'running') return true;
+      this.wake();
+      await Promise.race([ctx.resume().catch(() => undefined), new Promise((r) => setTimeout(r, timeoutMs))]);
+      if (ctx !== this.ctx) continue; // 待っている間にほかで作り直した
+      if ((ctx.state as AudioContextState) === 'running') return true; // resume で変わる（型の上では絞られたまま）
+      // 動かない AudioContext は作り直してもう一度だけ待つ
+      if (attempt === 0) this.renew(`再生し始めに音の出力が動きません（${ctx.state}）`);
+    }
+    return this.ctx?.state === 'running';
   }
 
   /** 並びの頭から elapsed 秒の所から鳴らし始める */
@@ -161,7 +221,7 @@ export class AudioClock {
   /** 並びの頭から何秒めか（鳴らし始める前は 0 より前の値） */
   elapsed(): number | null {
     const ctx = this.ctx;
-    if (!ctx || this.t0 === null) return null;
+    if (!ctx || this.t0 === null || !this.buf) return null;
     const now = performance.now();
     if (ctx.currentTime > this.seen) {
       this.seen = ctx.currentTime;
@@ -179,7 +239,19 @@ export class AudioClock {
       if (ctx.state !== 'running') void ctx.resume().catch(() => undefined);
       this.onStall?.();
     }
-    if (this.stalledAt) return this.stalledAt.el + (now - this.stalledAt.wall) / 1000;
+    if (this.stalledAt) {
+      const el = this.stalledAt.el + (now - this.stalledAt.wall) / 1000;
+      if (now - this.seenAt > RENEW_MS && now - this.renewedAt > RENEW_MS) {
+        // 止まったまま動かない：作り直し、動き出したら（時刻が 0 から進んだら）いまの位置から鳴らし直す
+        this.renew(`再生中に音の出力が止まったままです（${ctx.state}）`);
+        const fresh = this.ctx;
+        if (!fresh) return el;
+        this.seen = fresh.currentTime;
+        this.seenAt = now;
+        void fresh.resume().catch(() => undefined);
+      }
+      return el;
+    }
     const latency = (ctx as AudioContext & { outputLatency?: number }).outputLatency ?? ctx.baseLatency ?? 0;
     return ctx.currentTime - latency - this.t0;
   }
@@ -208,6 +280,7 @@ export class AudioClock {
   }
 
   destroy(): void {
+    this.destroyed = true;
     this.stop();
     window.removeEventListener('pointerdown', this.wake, true);
     window.removeEventListener('keydown', this.wake, true);
@@ -217,7 +290,8 @@ export class AudioClock {
       // もう止まった
     }
     this.keepAlive = null;
-    void this.ctx?.close();
+    if (this.ctx) this.ctx.onstatechange = null;
+    void this.ctx?.close().catch(() => undefined);
     this.ctx = null;
   }
 }

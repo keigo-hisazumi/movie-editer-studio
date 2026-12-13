@@ -49,8 +49,14 @@ export class FakeServe {
   shortJob: ('queued' | 'running' | 'done' | 'error')[] | null = null;
 
   bytesUrls: string[] = [];
+  /** これだけの回数、音声などのバイナリを読めなくする */
+  bytesFail = 0;
   bytes: BytesTransport = async (url) => {
     this.bytesUrls.push(url);
+    if (this.bytesFail > 0) {
+      this.bytesFail--;
+      throw new Error('connection reset');
+    }
     return new ArrayBuffer(8);
   };
   transport: Transport = async (url, method, body) => {
@@ -153,6 +159,10 @@ export class FakePlayer implements Player {
   scrubs: [number, number][] = [];
   scrub(sec: number, len: number) {
     this.scrubs.push([sec, len]);
+  }
+  statuses: string[] = [];
+  audioStatus(s: 'loading' | 'failed') {
+    this.statuses.push(s);
   }
   setAudio(data: ArrayBuffer | null, start: number) {
     this.audio = [data, start];
