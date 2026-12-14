@@ -21,7 +21,7 @@
     "movie-editer-schema": "github:keigo-hisazumi/movie-editer-schema#v2.4.0",
     "movie-editer-viewer": "github:keigo-hisazumi/movie-editer-viewer#f284a31c77034b4b26a4e16d835c57e8752b4677",
     "typescript": "~7.0.2",
-    "vite": "^8.4.1",
+    "vite": "^8.4.2",
     "vitest": "^5.1.2"
   }
 }
