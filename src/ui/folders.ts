@@ -4,6 +4,7 @@
  * - 変えるときは `shorts setup config <引数> <値>`（config.local.yaml の行だけ書き換える）。書いた後アプリが serve を起動し直す
  * - 「使わない」は空にする（その素材を付けない）。画像のフォルダの中で使うフォルダを 1 つも選ばなければ、すべてを使う
  */
+import { domDialogs } from './dialogs';
 import { open as openDialog } from '@tauri-apps/plugin-dialog';
 import type { Api, FolderSettings } from '../lib/api';
 import { esc } from '../lib/fmt';
@@ -91,7 +92,7 @@ export class FolderSettingsView {
     if (!inTauri() || !arg) return;
     const st = await serviceStatus().catch(() => null);
     const busy = !!st?.api?.jobs?.running || (st?.api?.jobs?.queued ?? 0) > 0;
-    if (busy && !window.confirm('処理中・待ちの依頼があります。設定を変えると serve を起動し直すので止まります。変えますか？')) return;
+    if (busy && !(await domDialogs.confirm('設定', '処理中・待ちの依頼があります。設定を変えると serve を起動し直すので止まります。変えますか？', '変える'))) return;
     for (const b of this.el.querySelectorAll('button')) b.disabled = true;
     this.msg.textContent = '設定を書き換えています…';
     try {

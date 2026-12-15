@@ -6,6 +6,7 @@
  *   ターミナルで起動した serve がすでに動いていれば、それを使う）
  * - 常駐の様子（serve・ビューアの依頼・処理中の依頼・movie-editer を新しくした後の再起動）
  */
+import { domDialogs } from './dialogs';
 import { open as openDialog } from '@tauri-apps/plugin-dialog';
 import { Api, localPort } from '../lib/api';
 import { esc } from '../lib/fmt';
@@ -216,7 +217,7 @@ export class Home {
   private async restart(): Promise<void> {
     const st = await serviceStatus().catch(() => null);
     const busy = !!st?.api?.jobs?.running || (st?.api?.jobs?.queued ?? 0) > 0;
-    if (busy && !window.confirm('処理中・待ちの依頼があります。serve を再起動すると止まります。再起動しますか？')) return;
+    if (busy && !(await domDialogs.confirm('serve の再起動', '処理中・待ちの依頼があります。serve を再起動すると止まります。再起動しますか？', '再起動'))) return;
     await restartServe();
     this.setStatus('serve を再起動しています…');
     await sleep(2500);
