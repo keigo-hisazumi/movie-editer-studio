@@ -18,13 +18,15 @@ import { topicCuts, videoRequests, type StageCtx } from 'movie-editer-viewer/src
 import viewerCss from 'movie-editer-viewer/src/style.css?raw';
 import type { RequestDoc, SourcesDoc, VideoData } from 'movie-editer-viewer/src/types';
 import { Api, ApiError, type JobAction, type JobItem, type LearningDoc, type SourceItem, type VideoDoc } from '../lib/api';
+import { domDialogs } from './dialogs';
 import { scopeCss } from './scope-css';
 
 export interface PagesHost {
   api: Api;
   openTopic(name: string, topic: number): void;
-  /** 依頼を出す前に聞く（テストでは差し替える） */
-  confirm?(text: string): boolean;
+  /** 依頼を出す前に聞く（テストでは差し替える。既定は画面の中のダイアログ。window.confirm は Tauri では
+   * dialog の権限（ACL）で止められるので使わない） */
+  confirm?(text: string): boolean | Promise<boolean>;
 }
 
 /** ビューアの見た目を .vw の中だけに入れる（一度だけ） */
@@ -264,8 +266,9 @@ export class Pages {
     }
   }
 
-  private ask(text: string): boolean {
-    return (this.host.confirm ?? ((t: string) => window.confirm(t)))(text);
+  private async ask(text: string, ok = 'OK'): Promise<boolean> {
+    if (this.host.confirm) return await this.host.confirm(text);
+    return domDialogs.confirm('確認', text, ok);
   }
 
   private onChange(ev: Event): void {
@@ -320,8 +323,10 @@ export class Pages {
     if (d.request === 'topics') {
       const video = d.video ?? '';
       const warn = 'トピックの番号が変わると、作ったカット（topic_XX/）と合わなくなります。';
-      if (d.redo && !this.ask(`${video} のトピック（topics.yaml）を作り直します（今のファイルは書き換わります）。${warn}よいですか？`)) return;
-      void this.submit('topics', video, undefined, button);
+      void (async () => {
+        if (d.redo && !(await this.ask(`${video} のトピック（topics.yaml）を作り直します（今のファイルは書き換わります）。${warn}よいですか？`))) return;
+        await this.submit('topics', video, undefined, button);
+      })();
       return;
     }
     if (!d.stage || !this.data || !this.ctx?.rel) return;
@@ -330,17 +335,25 @@ export class Pages {
       const topics = [...this.checked].sort((x, y) => x - y);
       if (!topics.length) return;
       const made = topics.filter((t) => cuts.get(t)?.cut);
-      if (
-        made.length &&
-        !this.ask(`トピック ${made.join('・')} のカットは作成済みです。作り直すと今のカットの XML は書き換わります（微調整して書き出した XML はそのまま残ります）。よいですか？`)
-      )
-        return;
-      void this.submit('cut', this.ctx.rel, topics, button);
+      const rel = this.ctx.rel;
+      void (async () => {
+        if (
+          made.length &&
+          !(await this.ask(
+            `トピック ${made.join('・')} のカットは作成済みです。作り直すと今のカットの XML は書き換わります（微調整して書き出した XML はそのまま残ります）。よいですか？`,
+          ))
+        )
+          return;
+        await this.submit('cut', rel, topics, button);
+      })();
       return;
     }
     const t = Number(d.topic);
-    if (d.redo && !this.ask(`トピック ${t} の ${cuts.get(t)?.adjusted} はもう学習済みです。もう一度学習させますか？`)) return;
-    void this.submit('learn', this.ctx.rel, [t], button);
+    const rel = this.ctx.rel;
+    void (async () => {
+      if (d.redo && !(await this.ask(`トピック ${t} の ${cuts.get(t)?.adjusted} はもう学習済みです。もう一度学習させますか？`))) return;
+      await this.submit('learn', rel, [t], button);
+    })();
   }
 
   /** 依頼を出す */
@@ -351,7 +364,7 @@ export class Pages {
       job = await this.host.api.submitJob(action, video, topics);
     } catch (e) {
       if (button) button.disabled = false;
-      window.alert(`依頼できませんでした：${e instanceof Error ? e.message : String(e)}`);
+      await domDialogs.warn('依頼できませんでした', e instanceof Error ? e.message : String(e));
       return null;
     }
     if (action === 'cut') this.checked.clear();
@@ -369,7 +382,7 @@ export class Pages {
     if (tc?.memo) parts.push('ショート');
     if (tc?.learn) parts.push('学習の記録（学んだことは cut_learning.md などに残ります）');
     parts.push('Premiere のプロジェクト');
-    if (!this.ask(`トピック ${topic} のカット（${dir}/ の中身すべて：${parts.join('・')}）をゴミ箱に移します。よいですか？\n（ゴミ箱から戻せます）`))
+    if (!(await this.ask(`トピック ${topic} のカット（${dir}/ の中身すべて：${parts.join('・')}）をゴミ箱に移します。よいですか？\n（ゴミ箱から戻せます）`, '削除')))
       return false;
     if (button) button.disabled = true;
     try {
@@ -377,10 +390,13 @@ export class Pages {
     } catch (e) {
       if (button) button.disabled = false;
       const old = e instanceof ApiError && e.status === 404 && e.message === '見つかりません';
-      window.alert(
+      await domDialogs.warn(
+        '削除できませんでした',
         old
           ? 'serve が古いため削除できません。「準備」で movie-editer を更新し、serve を再起動してください。'
-          : `削除できませんでした：${e instanceof Error ? e.message : String(e)}`,
+          : e instanceof Error
+            ? e.message
+            : String(e),
       );
       return false;
     }

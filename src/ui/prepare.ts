@@ -8,6 +8,7 @@
  * - app：「更新する」（studio 自身の新しい版を入れて起動し直す。Releases の latest.json を 1 日 1 回確かめる）
  * 必須がすべて OK になると「一覧へ」で一覧に進める。メニューバーの「準備・確認…」からいつでも開ける。
  */
+import { domDialogs } from './dialogs';
 import { open as openDialog } from '@tauri-apps/plugin-dialog';
 import { listen } from '@tauri-apps/api/event';
 import { esc } from '../lib/fmt';
@@ -192,7 +193,7 @@ export class Prepare {
     if ((f.kind === 'auto' && f.setup === 'update') || f.kind === 'app') {
       const st = await serviceStatus().catch(() => null);
       const busy = !!st?.api?.jobs?.running || (st?.api?.jobs?.queued ?? 0) > 0;
-      if (busy && !window.confirm('処理中・待ちの依頼があります。更新すると serve を起動し直すので止まります。更新しますか？')) return false;
+      if (busy && !(await domDialogs.confirm('更新', '処理中・待ちの依頼があります。更新すると serve を起動し直すので止まります。更新しますか？', '更新'))) return false;
     }
     if (f.kind === 'app') {
       this.setBusy(true);
@@ -218,7 +219,7 @@ export class Prepare {
           'Premiere のプロジェクトは前の場所の声のファイルなどを指したままなので、前のフォルダは確かめるまで残してください。' +
           (busy ? '\n\n処理中・待ちの依頼は、serve を起動し直すので止まります。' : '') +
           '\n\n変えますか？';
-        if (!window.confirm(msg)) return false;
+        if (!(await domDialogs.confirm('出力フォルダを変える', msg, '変える'))) return false;
       }
       pick = d;
     }

@@ -217,3 +217,14 @@ describe('ホームの一覧（ビューアと同じ画面）', () => {
     expect(m.body.textContent).toContain('serve が古い');
   });
 });
+
+describe('ネイティブのダイアログ', () => {
+  it('window.confirm・alert・prompt は使わない（Tauri では dialog の権限で止められ「not allowed by ACL」になる）', async () => {
+    const { readdirSync, readFileSync } = await import('node:fs');
+    const { join } = await import('node:path');
+    const walk = (d: string): string[] =>
+      readdirSync(d, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(join(d, e.name)) : e.name.endsWith('.ts') ? [join(d, e.name)] : []));
+    const bad = walk('src').filter((f) => /window\.(confirm|alert|prompt)\(/.test(readFileSync(f, 'utf8')));
+    expect(bad).toEqual([]);
+  });
+});
