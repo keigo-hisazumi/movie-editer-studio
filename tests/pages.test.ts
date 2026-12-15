@@ -53,6 +53,8 @@ const job = (id: string, status: JobItem['status'], extra: Partial<JobItem> = {}
 function fakeServe(opts: { old?: boolean } = {}) {
   const jobs: JobItem[] = [];
   const posted: unknown[] = [];
+  const deleted: string[] = [];
+  let data = DATA;
   const transport: Transport = async (url, method, body) => {
     const u = new URL(url);
     const p = decodeURIComponent(u.pathname);
@@ -73,19 +75,24 @@ function fakeServe(opts: { old?: boolean } = {}) {
       return json(200, j);
     }
     if (opts.old) return json(404, { error: '見つかりません' });
+    if (p.startsWith('/api/v/') && method === 'DELETE') {
+      deleted.push(p);
+      data = { ...data, topic_cuts: [] };
+      return json(200, { deleted: 'topic_02', trash: '/Users/k/.Trash/topic_02' });
+    }
     if (p === '/api/viewer/videos') return json(200, [DOC]);
     if (p === '/api/viewer/learning') return json(200, { updated: '', cut: '', short: '' });
-    if (p === '/api/viewer/v/20261017') return json(200, DOC);
+    if (p === '/api/viewer/v/20261017') return json(200, { ...DOC, data: JSON.stringify(data) });
     if (p.startsWith('/api/viewer/v/')) return json(404, { error: '動画がありません: x' });
     return json(404, { error: '見つかりません' });
   };
-  return { api: new Api('http://127.0.0.1:8765', transport), jobs, posted };
+  return { api: new Api('http://127.0.0.1:8765', transport), jobs, posted, deleted };
 }
 
-function mount(opts: { old?: boolean } = {}) {
+function mount(opts: { old?: boolean; confirm?: (t: string) => boolean } = {}) {
   const serve = fakeServe(opts);
   const openTopic = vi.fn();
-  const pages = new Pages({ api: serve.api, openTopic, confirm: () => true });
+  const pages = new Pages({ api: serve.api, openTopic, confirm: opts.confirm ?? (() => true) });
   const root = document.createElement('div');
   root.className = 'vw';
   root.append(pages.crumb, pages.nav, pages.body);
@@ -171,6 +178,37 @@ describe('ホームの一覧（ビューアと同じ画面）', () => {
     open[1].click();
     expect(m.openTopic).toHaveBeenCalledWith('20261017', 2);
     m.pages.stop();
+  });
+
+  it('「削除」は確かめてから topic_XX/ をゴミ箱に移し、一覧を読み直す', async () => {
+    const asked: string[] = [];
+    let ok = false;
+    const m = mount({ confirm: (t) => (asked.push(t), ok) });
+    await m.pages.go({ kind: 'video', name: '20261017' });
+    m.pages.stop();
+    const del = m.body.querySelectorAll<HTMLButtonElement>('button[data-delete="2"]');
+    expect(del.length).toBe(2);
+    expect(m.body.querySelector('button[data-delete="1"]')).toBeNull();
+    del[1].click();
+    await tick();
+    expect(asked[0]).toContain('topic_02/');
+    expect(asked[0]).toContain('ゴミ箱');
+    expect(m.deleted).toEqual([]);
+    ok = true;
+    expect(await m.pages.remove('20261017', 2)).toBe(true);
+    m.pages.stop();
+    expect(m.deleted).toEqual(['/api/v/20261017/t/2']);
+    expect(m.body.querySelector('button[data-delete="2"]')).toBeNull();
+    expect(m.body.querySelector('button[data-open="2"]')).toBeNull();
+  });
+
+  it('依頼が待ち・処理中のトピックは「削除」を押せない', async () => {
+    const m = mount();
+    m.jobs.push(job('j9', 'running', { action: 'learn', topics: [2] }));
+    await m.pages.go({ kind: 'video', name: '20261017' });
+    m.pages.stop();
+    const del = m.body.querySelectorAll<HTMLButtonElement>('button[data-delete="2"]');
+    expect([...del].every((b) => b.disabled)).toBe(true);
   });
 
   it('前の serve では更新を促す', async () => {

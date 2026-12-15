@@ -108,6 +108,18 @@ input {
   background: var(--chip);
 }
 
+/* ホームの「削除」（ボツにしたカットをゴミ箱へ）。並ぶ「開く」より目立たせず、赤い文字にする */
+.vw button.danger {
+  background: transparent;
+  border-color: #c62828;
+  color: #ef5350;
+}
+
+.vw button.danger:hover:not(:disabled) {
+  background: #c62828;
+  color: #fff;
+}
+
 .vw button.primary:hover:not(:disabled) {
   background: var(--accent);
   filter: brightness(1.1);
