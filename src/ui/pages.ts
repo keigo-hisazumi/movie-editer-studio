@@ -5,7 +5,8 @@
  * - 学び：GET /api/viewer/learning（LearningDoc）
  * - 元動画：GET /api/sources（SourceItem[]。ビューアの SourcesDoc に包む）
  * - 依頼：GET /api/jobs（JobItem[]。ビューアの RequestDoc にする）。ボタンは Firestore に書く代わりに POST /api/jobs
- * studio だけのもの：カットのあるトピック・カットのカードの「開く」（編集画面）、待ちの依頼の「取り消す」。
+ * studio だけのもの：カットのあるトピック・カットのカードの「開く」（編集画面）と「削除」（ボツにしたカットの topic_XX/ を
+ * ゴミ箱に移す）、待ちの依頼の「取り消す」。
  * 依頼は処理中・待ちがあれば 3 秒、無ければ 10 秒ごとに見て、終わったら（と 30 秒ごとに）一覧を読み直す。
  */
 import { FoldState, reveal } from 'movie-editer-viewer/src/fold';
@@ -246,12 +247,20 @@ export class Pages {
     });
     if (this.route.kind !== 'video' || !this.data) return;
     // カットのあるトピック・カットのカードに「開く」（編集画面。カット・字幕を直して、Premiere に書き出す・ショートを作る）
+    // どのカット（topic_XX/）にも「削除」（ボツにしたものをゴミ箱へ。そのトピックの依頼が待ち・処理中の間は押せない）
     const cuts = topicCuts(this.data);
+    const busy = new Set(
+      (this.ctx?.requests ?? []).filter((r) => r.status === 'queued' || r.status === 'running').flatMap((r) => r.topics ?? []),
+    );
     for (const [topic, tc] of cuts) {
-      if (!tc.cut) continue;
-      const button = `<button class='small' data-open=${topic} title="カット・字幕を直す（Premiere への書き出し・ショート作りもここから）">開く</button>`;
-      this.body.querySelector(`tr#topic-${topic} > td:last-child`)?.insertAdjacentHTML('beforeend', `<div>${button}</div>`);
-      this.body.querySelector(`details.card[id="${tc.name}"] > summary > h3`)?.insertAdjacentHTML('afterend', `<div>${button}</div>`);
+      const open = tc.cut
+        ? `<button class='small' data-open=${topic} title="カット・字幕を直す（Premiere への書き出し・ショート作りもここから）">開く</button> `
+        : '';
+      const del =
+        `<button class='small danger' data-delete=${topic} ${busy.has(topic) ? 'disabled' : ''} ` +
+        `title="ボツにしたカット（${esc(tc.name)}/ のファイルすべて）をゴミ箱に移す">削除</button>`;
+      this.body.querySelector(`tr#topic-${topic} > td:last-child`)?.insertAdjacentHTML('beforeend', `<div>${open}${del}</div>`);
+      this.body.querySelector(`details.card[id="${tc.name}"] > summary > h3`)?.insertAdjacentHTML('afterend', `<div>${open}${del}</div>`);
     }
   }
 
@@ -292,6 +301,11 @@ export class Pages {
     if (d.open !== undefined && this.route.kind === 'video') {
       ev.preventDefault(); // カードの summary の中なので、開け閉めしない
       this.host.openTopic(this.route.name, Number(d.open));
+      return;
+    }
+    if (d.delete !== undefined && this.route.kind === 'video') {
+      ev.preventDefault(); // カードの summary の中なので、開け閉めしない
+      void this.remove(this.route.name, Number(d.delete), button);
       return;
     }
     if (d.cancel) {
@@ -345,6 +359,34 @@ export class Pages {
     this.draw();
     this.schedule();
     return job;
+  }
+
+  /** ボツにしたカット（topic_XX/）をゴミ箱に移す（確かめてから） */
+  async remove(name: string, topic: number, button?: HTMLButtonElement): Promise<boolean> {
+    const tc = this.data ? topicCuts(this.data).get(topic) : undefined;
+    const dir = tc?.name ?? `topic_${String(topic).padStart(2, '0')}`;
+    const parts = ['カットの XML・編集の記録（字幕の直しも）'];
+    if (tc?.memo) parts.push('ショート');
+    if (tc?.learn) parts.push('学習の記録（学んだことは cut_learning.md などに残ります）');
+    parts.push('Premiere のプロジェクト');
+    if (!this.ask(`トピック ${topic} のカット（${dir}/ の中身すべて：${parts.join('・')}）をゴミ箱に移します。よいですか？\n（ゴミ箱から戻せます）`))
+      return false;
+    if (button) button.disabled = true;
+    try {
+      await this.host.api.deleteTopic(name, topic);
+    } catch (e) {
+      if (button) button.disabled = false;
+      const old = e instanceof ApiError && e.status === 404 && e.message === '見つかりません';
+      window.alert(
+        old
+          ? 'serve が古いため削除できません。「準備」で movie-editer を更新し、serve を再起動してください。'
+          : `削除できませんでした：${e instanceof Error ? e.message : String(e)}`,
+      );
+      return false;
+    }
+    this.checked.delete(topic);
+    await this.load();
+    return true;
   }
 
   async cancel(id: string, button?: HTMLButtonElement): Promise<void> {

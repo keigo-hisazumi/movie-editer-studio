@@ -202,6 +202,11 @@ export class Api {
     return this.call(`/api/v/${part(name)}/t/${topic}/short`, 'POST', { async: true }, 30 * 60_000);
   }
 
+  /** ボツにしたカット（topic_XX/ まるごと）を Mac のゴミ箱に移す（そのトピックの依頼が待ち・処理中なら ApiError 409。前の serve は 404） */
+  deleteTopic(name: string, topic: number): Promise<{ deleted: string; trash: string | null }> {
+    return this.call(`/api/v/${part(name)}/t/${topic}`, 'DELETE');
+  }
+
   /** 元動画の一覧と状態（serve の API 2 から。前の serve は 404） */
   sources(): Promise<SourceItem[]> {
     return this.call('/api/sources');
