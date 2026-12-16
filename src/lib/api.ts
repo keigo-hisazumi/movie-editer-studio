@@ -75,7 +75,7 @@ export interface TopicData {
   media: { video: string | null; audio?: string | null; 'proxy.mp4': string | null; 'peaks.json': string | null };
   /** Premiere のプロジェクトの依頼（前の serve には無い） */
   premiere?: PremiereJob | null;
-  /** 作成済みのショート（いちばん新しい版の Premiere のプロジェクト。Filmora 用の XML だけなら revision・project は null）。無ければ null（前の serve には無い） */
+  /** 作成済みのショート（いちばん新しい版の Premiere のプロジェクト。XML だけでプロジェクトが無ければ revision・project は null）。無ければ null（前の serve には無い） */
   short?: { revision: number | null; project: string | null } | null;
 }
 
@@ -188,7 +188,7 @@ export class Api {
     return this.call(`/api/v/${part(name)}/t/${topic}/edit`, 'PUT', { base_revision: baseRevision, doc });
   }
 
-  /** いまの edit.json から Filmora・Premiere 用の XML と字幕を topic_XX/ に書き出し直す（serve が書く） */
+  /** いまの edit.json から Premiere 用の XML と字幕を topic_XX/ に書き出し直す（serve が書く） */
   export(name: string, topic: number): Promise<ExportResult> {
     return this.call(`/api/v/${part(name)}/t/${topic}/export`, 'POST', {}, 120_000);
   }
