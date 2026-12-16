@@ -459,7 +459,7 @@ export class Editor {
   }
 
   /**
-   * いまの位置に出ている字幕を選び、一覧のその行が見えるようにする（Filmora の字幕の編集と同じ）。
+   * いまの位置に出ている字幕を選び、一覧のその行が見えるようにする（動画編集ソフトの字幕の編集と同じ）。
    * 字幕の無い所では前に選んだ字幕のまま。文字を入力している間は、入力を邪魔しないように動かさない。
    */
   followCaption(): void {
@@ -608,7 +608,7 @@ export class Editor {
     this.change(tl.moveEdge(k, i, edge, edge === 'start' ? this.src : this.src + 1));
   }
 
-  /** B：いまの位置で、残す区間と字幕を2つに分ける（Filmora・Premiere の分割と同じ） */
+  /** B：いまの位置で、残す区間と字幕を2つに分ける（Premiere の分割と同じ） */
   blade(): void {
     let keeps = this.keeps;
     let caps = this.captions;
@@ -982,7 +982,7 @@ export class Editor {
     openShort.disabled = !this.data.short?.project;
     openShort.title = this.data.short?.project
       ? `${baseName(this.data.short.project)} を Premiere で開く`
-      : 'Premiere のプロジェクトがまだありません（Filmora 用の XML だけ。作り直すと作られます）';
+      : 'Premiere のプロジェクトがまだありません（作り直すと作られます）';
   }
 
   /** 作ったショートの Premiere のプロジェクトを開く */

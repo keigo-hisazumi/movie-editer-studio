@@ -1,6 +1,6 @@
 # movie-editer-studio
 
-movie-editer の AI が作ったカットと字幕を、Filmora を使わずに人がフレーム単位で直す Mac のアプリです。
+movie-editer の AI が作ったカットと字幕を人がフレーム単位で直し、Premiere のプロジェクトを作る依頼を出す Mac のアプリです。
 
 ## 主な機能
 

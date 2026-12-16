@@ -20,7 +20,7 @@ export function frames(f: number, fps: number): string {
   return `${s}s+${pad(Math.round(f - s * fps))}f`;
 }
 
-/** フレーム数を "HH:MM:SS:FF"（Filmora・Premiere と同じ書き方） */
+/** フレーム数を "HH:MM:SS:FF"（Premiere と同じ書き方） */
 export function timecode(f: number, fps: number): string {
   f = Math.max(0, Math.trunc(f));
   const per = Math.max(1, Math.round(fps));
