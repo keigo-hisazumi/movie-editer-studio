@@ -1,4 +1,4 @@
-# Release Drafter 設定（release-drafter v7 形式）
+# Release Drafter 設定（release-drafter v8 形式）
 #
 # PR タイトルの Conventional Commits プレフィックスでリリースノートを分類し、次のバージョンを決定する。
 # （PR タイトルの形式は `.github/workflows/pr-title.yml` で検証している）
@@ -45,7 +45,7 @@ categories:
       - conventional:
           breaking: true
 
-change-template: "- $TITLE (#$NUMBER) $AUTHORS"
+change-template: "- $CHANGE_TITLE ($CHANGE_REFERENCE) $CHANGE_AUTHORS"
 change-title-escapes: '\<*_&'
 
 template: |
