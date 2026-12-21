@@ -434,6 +434,15 @@ table.caps {
   overflow-wrap: anywhere;
 }
 
+/* 冒頭に置く一言（ショートの頭に移す字幕）。タイムラインの印と同じ橙 */
+.caps tr.cap-hook td:first-child {
+  box-shadow: inset 3px 0 0 #e8913a;
+}
+
+.hook-line {
+  color: #e8913a;
+}
+
 .caps tr.cap-out .text {
   color: var(--muted);
   text-decoration: line-through;
