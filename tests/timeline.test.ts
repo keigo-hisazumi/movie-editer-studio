@@ -13,6 +13,9 @@ import {
   outToSrc,
   removeRange,
   secToFrames,
+  hookParts,
+  shortKeeps,
+  toggleHook,
   splitCaption,
   srcToOut,
   totalFrames,
@@ -127,4 +130,41 @@ test('表示の書き方', () => {
   expect(frames(367, 30)).toBe('12s+07f');
   expect(timecode(0, 30)).toBe('00:00:00:00');
   expect(timecode(30 * 61 + 7, 30)).toBe('00:01:01:07');
+});
+
+describe('冒頭に置く一言（hook）', () => {
+  const keeps = [
+    { start: 300, end: 360 },
+    { start: 600, end: 660 },
+  ];
+  test('残している所を元の場所から外して頭に置く（movie-editer の short_keeps と同じ）', () => {
+    expect(shortKeeps(keeps, { start: 630, end: 650 })).toEqual([
+      { start: 630, end: 650 },
+      { start: 300, end: 360 },
+      { start: 600, end: 630 },
+      { start: 650, end: 660 },
+    ]);
+    expect(hookParts(keeps, { start: 340, end: 620 })).toEqual([
+      { start: 340, end: 360 },
+      { start: 600, end: 620 },
+    ]);
+    expect(shortKeeps(keeps, null)).toBe(keeps);
+    expect(shortKeeps(keeps, { start: 400, end: 420 })).toBe(keeps); // 残す区間の外
+  });
+  test('印を付ける・広げる・付け替える・外す', () => {
+    const caps: Caption[] = [
+      { start: 300, end: 320, text: 'a' },
+      { start: 320, end: 340, text: 'b' },
+      { start: 350, end: 360, text: 'c' },
+      { start: 600, end: 630, text: 'd' },
+    ];
+    let h = toggleHook(caps, null, 1);
+    expect(h).toEqual({ start: 320, end: 340 });
+    h = toggleHook(caps, h, 2); // 隣：広げる
+    expect(h).toEqual({ start: 320, end: 360 });
+    expect(toggleHook(caps, h, 1)).toEqual({ start: 350, end: 360 }); // 端：印から外す
+    expect(toggleHook(caps, h, 3)).toEqual({ start: 320, end: 630 }); // 間にほかの字幕が無ければ広げる
+    expect(toggleHook(caps, { start: 350, end: 360 }, 0)).toEqual({ start: 300, end: 320 }); // 離れた字幕：付け替える
+    expect(toggleHook(caps, { start: 350, end: 360 }, 2)).toBeNull(); // その字幕だけの印：外す
+  });
 });

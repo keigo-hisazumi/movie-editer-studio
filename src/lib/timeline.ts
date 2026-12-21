@@ -221,3 +221,56 @@ export function pyRound(x: number): number {
   const r = Math.round(x);
   return Math.abs(x % 1) === 0.5 && r % 2 !== 0 ? r - 1 : r;
 }
+
+// ---------------------------------------------------------------- 冒頭に置く一言（edit.json の hook）
+
+/**
+ * 冒頭に置く一言の範囲のうち、残している所（元動画の順）。印が無い・残す区間の外なら空。
+ * movie-editer の shorts/edit.py の hook_parts と同じ数え方
+ */
+export function hookParts(keeps: Keep[], hook: Keep | null | undefined): Keep[] {
+  if (!hook || hook.end <= hook.start) return [];
+  const out: Keep[] = [];
+  for (const k of keeps) {
+    const s = Math.max(k.start, hook.start);
+    const e = Math.min(k.end, hook.end);
+    if (e > s) out.push({ start: s, end: e });
+  }
+  return out;
+}
+
+/**
+ * ショートの並び：冒頭に置く一言を元の場所から外して頭に置いたもの（印が使えなければ keeps のまま）。
+ * keeps（edit.json）は元の順のまま持ち、ショートを作るとき（movie-editer の short_keeps）と再生でだけこの並びにする
+ */
+export function shortKeeps(keeps: Keep[], hook: Keep | null | undefined): Keep[] {
+  const head = hookParts(keeps, hook);
+  if (!head.length || !hook) return keeps;
+  return [...head, ...removeRange(keeps, hook)];
+}
+
+/**
+ * 字幕 i を冒頭に置く一言の印に足す・外す。新しい印（無くすなら null）を返す。
+ * - 印が無い：その字幕の範囲を印にする
+ * - 印の中の字幕：その字幕だけの印なら印ごと外す。端の字幕なら印から外す。真ん中なら印ごと外す
+ * - 印の隣（間にほかの字幕が無い）の字幕：印を広げる
+ * - 離れた字幕：その字幕に付け替える（印はトピックに 1 つ）
+ */
+export function toggleHook(caps: Caption[], hook: Keep | null | undefined, i: number): Keep | null {
+  const c = caps[i];
+  if (!c) return hook ?? null;
+  const one = { start: c.start, end: c.end };
+  if (!hook) return one;
+  const overlaps = (x: Keep): boolean => x.start < hook.end && hook.start < x.end;
+  if (overlaps(c)) {
+    const inside = sortCaptions(caps.filter(overlaps));
+    if (inside.length <= 1) return null;
+    if (inside[0] === c) return { start: inside[1].start, end: hook.end };
+    if (inside[inside.length - 1] === c) return { start: hook.start, end: inside[inside.length - 2].end };
+    return null;
+  }
+  const lo = Math.min(c.start, hook.start);
+  const hi = Math.max(c.end, hook.end);
+  const between = caps.some((x) => x !== c && !overlaps(x) && x.start < hi && lo < x.end);
+  return between ? one : { start: lo, end: hi };
+}

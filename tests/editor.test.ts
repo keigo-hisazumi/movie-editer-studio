@@ -579,3 +579,52 @@ test('つまみの音：1 コマずつ動かす・タイムラインで動かす
   e.step(1);
   expect(player.scrubs).toHaveLength(3);
 });
+
+test('H：字幕を冒頭に置く。ショートの頭から再生すると一言から流れ、保存で hook を書く。もう一度押すと外す', async () => {
+  const { e, player, fake } = make();
+  e.data.media.video = '/media/20261017/video';
+  e.seek(610); // 2 つ目の字幕（600〜630）
+  expect(press(e, 'h')).toBe(true);
+  expect(e.hook).toEqual({ start: 600, end: 630 });
+  expect(e.el.querySelector('.hook-line')!.textContent).toContain('冒頭に置く');
+  expect(e.el.querySelectorAll('tr.cap-hook').length).toBe(1);
+  expect(e.timeline.hookRanges()).toEqual([[60, 90]]); // ショートの表示では、残している所の軸の位置
+  // ショートの頭から再生：冒頭に置く一言 → 頭から（一言は元の場所では流さない）
+  press(e, 'Enter');
+  e.play();
+  expect(player.plans.at(-1)!.map((g) => [g.s * 30, g.e * 30].map(Math.round))).toEqual([
+    [600, 630],
+    [300, 360],
+  ]);
+  player.onEnded?.();
+  expect(e.src).toBe(359); // でき上がるショートの最後（元の場所の一言は流さない）
+  expect(await e.save()).toBe(true);
+  expect(fake.saved[0].doc).toMatchObject({ step: 'cut', hook: { start: 600, end: 630 } });
+  // 印の字幕でもう一度押すと外す。取り消しで戻る
+  e.seek(610);
+  press(e, 'h');
+  expect(e.hook).toBeNull();
+  expect(e.el.querySelector('.hook-line')).toBeNull();
+  press(e, 'z', { metaKey: true });
+  expect(e.hook).toEqual({ start: 600, end: 630 });
+});
+
+test('冒頭に置く一言をカットで外したら、印も外す（取り消しで戻る）', () => {
+  const { e } = make();
+  e.seek(610);
+  press(e, 'h');
+  e.deleteClip('keep', 1);
+  expect(e.hook).toBeNull();
+  expect(e.message).toContain('冒頭の印も外しました');
+  press(e, 'z', { metaKey: true });
+  expect(e.hook).toEqual({ start: 600, end: 630 });
+  expect(e.keeps.length).toBe(2);
+});
+
+test('字幕が無い所で H を押しても印は付けない', () => {
+  const { e } = make();
+  e.seek(345); // 字幕の無い所（1 つ目の字幕は 300〜330）
+  press(e, 'h');
+  expect(e.hook).toBeNull();
+  expect(e.message).toContain('字幕を選んでから');
+});

@@ -35,6 +35,7 @@ const C = {
   audio: '#1f5e45',
   wave: '#5fd39a',
   waveOut: '#5b5e66',
+  hook: '#e8913a', // 冒頭に置く一言の印
 };
 
 export type Mode = 'short' | 'source';
@@ -98,6 +99,8 @@ export class TrackView {
   private trim: [ClipKind, number, Edge, number] | null = null; // 端をドラッグ中（種類・番号・端・押した x）
   private drag = false;
   private paintedKey = '';
+  /** 冒頭に置く一言の印（元動画のフレーム。無ければ null） */
+  private hook: Keep | null = null;
   /** 描く中身（区間・字幕・波形・選択）が変わるたびに増やす（描き直すかどうかの判定に使う） */
   private version = 0;
   private frame = 0;
@@ -290,6 +293,22 @@ export class TrackView {
       else for (const [a, b] of tl.captionPieces(this.keeps, c)) out.push([a, b, c.text, true, i]);
     });
     return out;
+  }
+
+  /** 冒頭に置く一言の印を変える（同じなら描き直さない） */
+  setHook(hook: Keep | null): void {
+    const same = hook?.start === this.hook?.start && hook?.end === this.hook?.end;
+    if (same) return;
+    this.hook = hook ? { start: hook.start, end: hook.end } : null;
+    this.version += 1;
+    this.update();
+  }
+
+  /** 冒頭に置く一言の印の所（軸のフレーム）。ショートの表示では残している所だけ */
+  hookRanges(): [number, number][] {
+    if (!this.hook) return [];
+    if (this.mode === 'source') return [[this.hook.start, this.hook.end]];
+    return tl.captionPieces(this.keeps, this.hook);
   }
 
   selectClip(clip: Clip | null): void {
@@ -545,6 +564,7 @@ export class TrackView {
       }
     }
     this.captionsRow(g, rows.cap);
+    this.hookMark(g, rows);
     if (this.mode === 'short') {
       g.strokeStyle = 'rgba(0,0,0,0.63)';
       g.lineWidth = 2;
@@ -646,6 +666,28 @@ export class TrackView {
       g.lineTo(this.w, base);
       g.closePath();
       g.fill();
+    }
+  }
+
+  /** 冒頭に置く一言の印：目盛りの下に橙の帯と「冒頭」、映像のクリップに橙の枠 */
+  private hookMark(g: CanvasRenderingContext2D, rows: Record<'cap' | 'video' | 'audio', Rect>): void {
+    for (const [a, b] of this.hookRanges()) {
+      const x0 = this.x(a);
+      const x1 = this.x(b);
+      if (x1 < HEAD_W || x0 > this.w) continue;
+      const w = Math.max(2, x1 - x0);
+      g.fillStyle = C.hook;
+      g.fillRect(x0, RULER_H - 4, w, 4);
+      g.strokeStyle = C.hook;
+      g.lineWidth = 2;
+      roundRect(g, x0 + 1, rows.video.y + 1, w - 2, rows.video.h - 2, 3);
+      g.stroke();
+      if (w > 30) {
+        g.font = this.font(10);
+        g.textBaseline = 'middle';
+        g.fillStyle = C.hook;
+        g.fillText('冒頭', x1 - 26, rows.video.y + rows.video.h / 2); // 左の「映像」と重ならないよう右に
+      }
     }
   }
 

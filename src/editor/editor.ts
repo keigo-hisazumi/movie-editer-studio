@@ -62,7 +62,7 @@ const baseName = (p: string): string => p.split(/[\\/]/).pop() ?? p;
 const HELP =
   'Space 再生・停止／← → 1 フレーム（Shift で 10）／Return 頭へ／B いまの位置で分割／T R 拡大・縮小／Shift+Z 全体／' +
   'クリップをダブルクリック → Delete で消す／[ ] いまの位置を区間の頭・終わりに／I O いまの位置を字幕の頭・終わりに／' +
-  'N 字幕を足す／Tab ショート・元動画／Shift+S つまみの音';
+  'N 字幕を足す／H 選んだ字幕を冒頭に置く（もう一度で外す）／Tab ショート・元動画／Shift+S つまみの音';
 
 /** つまみ（タイムラインのクリック・ドラッグ）で鳴らす音の長さ（秒）。1 コマずつの移動は 2 コマ分 */
 const SCRUB_SEC = 0.08;
@@ -92,7 +92,7 @@ export class Editor {
   base: number;
   peaks: number[];
   peakSpf: number;
-  undo: [Keep[], Caption[]][] = [];
+  undo: [Keep[], Caption[], Keep | undefined][] = [];
   keepsChanged = false;
   dirty = false;
   mode: Mode = 'short';
@@ -228,6 +228,13 @@ export class Editor {
       button('終わりをいまの位置に', 'O', () => this.capEdge('end')),
       button('次とつなぐ', '', () => this.capMerge()),
       button('いまの位置に足す', 'N', () => this.capAdd()),
+      button(
+        '冒頭に置く',
+        'H：選んだ字幕（選んでいなければいまの位置の字幕）を、ショートを作るときに元の場所から外して頭に置く。' +
+          '隣の字幕で押すと広げ、印の字幕でもう一度押すと外す',
+        () => this.toggleHook(),
+        'hook-btn',
+      ),
     );
     const table = h(
       'table',
@@ -323,6 +330,26 @@ export class Editor {
     return this.doc.captions;
   }
 
+  /** 冒頭に置く一言の印（edit.json の hook。無ければ null） */
+  get hook(): Keep | null {
+    return this.doc.hook ?? null;
+  }
+
+  /** 再生する並び：ショートの表示では、冒頭に置く一言を頭に移したもの（でき上がるショートと同じ順） */
+  get playKeeps(): Keep[] {
+    return this.mode === 'short' ? tl.shortKeeps(this.keeps, this.hook) : this.keeps;
+  }
+
+  /** 冒頭に置く一言で言っていること（印にかかる字幕の文字） */
+  private hookText(): string {
+    const hk = this.hook;
+    if (!hk) return '';
+    return this.captions
+      .filter((c) => c.start < hk.end && hk.start < c.end)
+      .map((c) => c.text)
+      .join('');
+  }
+
   // ------------------------------------------------------------ 表示
 
   /** caps が false なら字幕の一覧は作り直さない（入力欄の間を移るクリックの最中に作り直すと、移った先の入力欄が消えるため） */
@@ -334,6 +361,13 @@ export class Editor {
     this.ui.summary.innerHTML =
       `ショートの長さ <b>${(tl.totalFrames(k) / this.fps).toFixed(1)} 秒</b>（区間 ${k.length} 個）` +
       `　字幕 ${this.captions.length} 個（ショートに出るもの ${shown} 個）`;
+    const head = tl.hookParts(k, this.hook);
+    if (head.length) {
+      const sec = head.reduce((n, x) => n + x.end - x.start, 0) / this.fps;
+      const hookLine = h('div', { className: 'hook-line' }, `冒頭に置く：「${this.hookText()}」（${sec.toFixed(1)} 秒）`);
+      this.ui.summary.append(hookLine);
+    }
+    this.timeline.setHook(this.hook);
     if (caps) this.fillCaps();
     this.updatePos();
     this.opts.onDirty?.(this.dirty);
@@ -352,7 +386,9 @@ export class Editor {
     const pieces = tl.captionPieces(this.keeps, c);
     const at = pieces.length ? `${timecode(pieces[0][0], this.fps)}\n${timecode(pieces[pieces.length - 1][1], this.fps)}` : '外した所';
     const n = Array.from(c.text).length;
-    const tr = h('tr', { className: `cap-${state}` });
+    const hk = this.hook;
+    const inHook = !!hk && c.start < hk.end && hk.start < c.end;
+    const tr = h('tr', { className: `cap-${state}${inHook ? ' cap-hook' : ''}`, title: inHook ? '冒頭に置く一言（ショートの頭に移す）' : '' });
     // 文字はいつも入力欄に出し、クリック 1 回で直し始める
     const input = h('input', { type: 'text', value: c.text, className: 'cap-input' });
     const text = h('td', { className: 'text' }, input);
@@ -519,9 +555,12 @@ export class Editor {
     // 元動画の表示はトピックの範囲の終わりで止まる。終わりにいれば範囲の頭から
     if (this.mode === 'source' && (this.src + 1) / this.fps > this.data.range[1]) this.seek(this.range[0]);
     this.playing = true;
+    // ショートの頭から再生するときは、冒頭に置く一言から（でき上がるショートと同じ順）
+    const head = this.mode === 'short' ? tl.hookParts(this.keeps, this.hook) : [];
+    if (head.length && this.keeps.length && this.src === this.keeps[0].start) this.seek(head[0].start);
     this.playKeep = tl.keepIndexAt(this.keeps, this.src);
     if (this.audioLoad === 'failed') this.loadAudio(); // 読めなかった音声を読み直す（読めたら再生の途中から鳴る）
-    this.player.play(buildPlan(this.keeps, this.fps, this.src, this.mode, this.data.range[1]));
+    this.player.play(buildPlan(this.playKeeps, this.fps, this.src, this.mode, this.data.range[1]));
     this.updatePos();
   }
 
@@ -537,7 +576,7 @@ export class Editor {
   /** 並びの最後まで再生した（ショートの表示なら最後の区間の終わりのコマで止める） */
   private ended(): void {
     if (!this.playing) return;
-    const last = this.keeps[this.keeps.length - 1];
+    const last = this.playKeeps[this.playKeeps.length - 1];
     this.pause();
     if (this.mode === 'short' && last) this.seek(last.end - 1);
   }
@@ -561,17 +600,23 @@ export class Editor {
       this.pause();
       return;
     }
-    this.player.play(buildPlan(this.keeps, this.fps, this.src, this.mode, this.data.range[1]));
+    this.player.play(buildPlan(this.playKeeps, this.fps, this.src, this.mode, this.data.range[1]));
   }
 
   // ------------------------------------------------------------ 直す
 
   change(keeps: Keep[] | null = null, captions: Caption[] | null = null): void {
-    this.undo.push([this.keeps, this.captions]);
+    this.undo.push([this.keeps, this.captions, this.doc.hook]);
     this.timeline.selectClip(null); // 番号が変わるので、選んだクリップは外す
     if (keeps !== null) {
       this.doc.keeps = keeps;
       this.keepsChanged = true;
+      if (this.hook && !tl.hookParts(keeps, this.hook).length) {
+        // 冒頭に置く一言をカットで外した：印も外す（取り消しで戻る）
+        delete this.doc.hook;
+        this.setMessage('冒頭に置く一言をカットで外したので、冒頭の印も外しました');
+        setTimeout(() => this.message.startsWith('冒頭に置く一言をカット') && this.setMessage(''), 4000);
+      }
     }
     if (captions !== null) this.doc.captions = captions;
     this.dirty = true;
@@ -583,7 +628,10 @@ export class Editor {
   doUndo(): void {
     const last = this.undo.pop();
     if (!last) return;
-    [this.doc.keeps, this.doc.captions] = last;
+    let hook: Keep | undefined;
+    [this.doc.keeps, this.doc.captions, hook] = last;
+    if (hook) this.doc.hook = hook;
+    else delete this.doc.hook;
     this.dirty = this.undo.length > 0;
     if (this.cap >= this.captions.length) this.cap = -1;
     this.typing = false;
@@ -697,6 +745,26 @@ export class Editor {
     this.change(null, caps);
   }
 
+  /** H：選んだ字幕（選んでいなければいまの位置の字幕）を冒頭に置く一言の印に足す・外す */
+  toggleHook(): void {
+    if (this.editingRow !== null) this.finishEdit(true);
+    const i = this.target();
+    if (i < 0) {
+      this.setMessage('冒頭に置く字幕を選んでから押してください');
+      setTimeout(() => this.message.startsWith('冒頭に置く字幕を') && this.setMessage(''), 2500);
+      return;
+    }
+    const next = tl.toggleHook(this.captions, this.hook, i);
+    this.undo.push([this.keeps, this.captions, this.doc.hook]);
+    if (next) this.doc.hook = next;
+    else delete this.doc.hook;
+    this.keepsChanged = true; // ショートの並びが変わるので、カットの版（step: cut）にする
+    this.dirty = true;
+    this.typing = false;
+    this.render();
+    this.replan();
+  }
+
   capEdge(edge: Edge): void {
     const i = this.target();
     if (i >= 0) this.changeCaps(...tl.moveCaptionEdge(this.captions, i, edge, edge === 'start' ? this.src : this.src + 1));
@@ -748,7 +816,7 @@ export class Editor {
   setCapText(i: number, text: string): void {
     if (text === this.captions[i].text) return;
     if (!this.typing) {
-      this.undo.push([this.keeps, this.captions]);
+      this.undo.push([this.keeps, this.captions, this.doc.hook]);
       this.typing = true;
     }
     this.doc.captions = this.captions.map((c, j) => (j === i ? { ...c, text } : c));
@@ -928,6 +996,7 @@ export class Editor {
     else if (lower === 'o') this.capEdge('end');
     else if (k === '/' || k === '・') this.capSplit();
     else if (lower === 'n') this.capAdd();
+    else if (lower === 'h') this.toggleHook();
     else if ((k === 'Delete' || k === 'Backspace') && this.cap >= 0) this.capDel(); // 選んだ字幕だけ（何も選んでいなければ消さない）
     else return false;
     return true;
