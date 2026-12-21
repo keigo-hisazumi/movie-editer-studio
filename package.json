@@ -15,7 +15,7 @@
     "@tauri-apps/plugin-dialog": "^2.9.0"
   },
   "devDependencies": {
-    "@tauri-apps/cli": "^2.13.0",
+    "@tauri-apps/cli": "^2.13.1",
     "ajv": "^8.17.1",
     "jsdom": "^31.3.0",
     "movie-editer-schema": "github:keigo-hisazumi/movie-editer-schema#v2.4.0",
