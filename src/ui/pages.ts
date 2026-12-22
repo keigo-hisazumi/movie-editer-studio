@@ -248,6 +248,16 @@ export class Pages {
       }
     });
     if (this.route.kind !== 'video' || !this.data) return;
+    // 「声を作り直す」（voice-adjuster を直した後など。同じ動画の作り直しが待ち・処理中の間は押せない）
+    if (this.ctx?.rel) {
+      const redoing = (this.ctx.requests ?? []).some((r) => r.action === 'voice' && (r.status === 'queued' || r.status === 'running'));
+      this.body
+        .querySelector('h1')
+        ?.insertAdjacentHTML(
+          'afterend',
+          `<p><button class=small data-voice ${redoing ? 'disabled' : ''} title="声の処理（ノイズ除去・コンプなど）をやり直して ${esc(this.route.name)}_voice を作り直す">声を作り直す</button></p>`,
+        );
+    }
     // カットのあるトピック・カットのカードに「開く」（編集画面。カット・字幕を直して、Premiere に書き出す・ショートを作る）
     // どのカット（topic_XX/）にも「削除」（ボツにしたものをゴミ箱へ。そのトピックの依頼が待ち・処理中の間は押せない）
     const cuts = topicCuts(this.data);
@@ -318,6 +328,21 @@ export class Pages {
     if (d.request === 'scan') {
       button.disabled = true;
       void this.load();
+      return;
+    }
+    if (d.voice !== undefined && this.route.kind === 'video' && this.ctx?.rel) {
+      const rel = this.ctx.rel;
+      const name = this.route.name;
+      void (async () => {
+        if (
+          !(await this.ask(
+            `${name} の声（_voice）を作り直します。数分かかり、できたら今のファイルと入れ替わります。` +
+              '作ったカット・ショート（Premiere のプロジェクトも）は新しい声で鳴ります。よいですか？',
+          ))
+        )
+          return;
+        await this.submit('voice', rel, undefined, button);
+      })();
       return;
     }
     if (d.request === 'topics') {
