@@ -211,6 +211,22 @@ describe('ホームの一覧（ビューアと同じ画面）', () => {
     expect([...del].every((b) => b.disabled)).toBe(true);
   });
 
+  it('「声を作り直す」は確かめてから voice の依頼を出し、作り直し中は押せない', async () => {
+    const asked: string[] = [];
+    const m = mount({ confirm: (t) => (asked.push(t), true) });
+    await m.pages.go({ kind: 'video', name: '20261017' });
+    m.pages.stop();
+    const btn = m.body.querySelector<HTMLButtonElement>('button[data-voice]')!;
+    expect(btn.disabled).toBe(false);
+    btn.click();
+    await tick();
+    await tick();
+    m.pages.stop();
+    expect(asked[0]).toContain('作り直します');
+    expect(m.posted).toEqual([{ action: 'voice', video: SRC.rel }]);
+    expect(m.body.querySelector<HTMLButtonElement>('button[data-voice]')!.disabled).toBe(true);
+  });
+
   it('前の serve では更新を促す', async () => {
     const m = mount({ old: true });
     expect(await m.pages.load()).toBe(false);

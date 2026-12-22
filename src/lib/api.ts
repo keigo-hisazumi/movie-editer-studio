@@ -7,7 +7,7 @@
 import type { EditDoc, JobItem, LearningDoc, SourceItem, TopicItem, VideoDoc } from 'movie-editer-schema';
 
 export type { JobItem, LearningDoc, SourceItem, TopicItem, VideoDoc };
-export type JobAction = 'topics' | 'cut' | 'learn' | 'short';
+export type JobAction = 'topics' | 'cut' | 'learn' | 'short' | 'voice';
 import { httpBytes, httpRequest, type HttpResponse } from './native';
 
 export const TIMEOUT_MS = 15_000;
