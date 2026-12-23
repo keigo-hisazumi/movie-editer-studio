@@ -38,7 +38,53 @@ test('字幕をクリック', () => {
   expect(v.captionHit(v.x(10))).toBe(0);
   expect(v.captionHit(v.x(50))).toBeNull();
   v.press(v.x(10), v.rows().cap.y + 10);
+  v.release(v.x(10), v.rows().cap.y + 10);
   expect(caps).toEqual([0]);
+  expect(v.selection()).toEqual({ keeps: [], caps: [0] });
+});
+
+test('位置を動かすのは上の目盛りだけ。字幕・映像・音声の行を押しても動かない', () => {
+  const { v, seeks } = make();
+  const rows = v.rows();
+  v.press(v.x(20), 10); // 目盛り
+  v.move(v.x(65), 10);
+  v.release(v.x(65), 10);
+  expect(seeks).toEqual([120, 305]);
+  for (const r of [rows.cap, rows.video, rows.audio]) {
+    v.press(v.x(40), r.y + 10);
+    v.move(v.x(80), r.y + 10);
+    v.release(v.x(80), r.y + 10);
+  }
+  expect(seeks).toEqual([120, 305]);
+});
+
+test('字幕・映像の行をドラッグして囲んだクリップをまとめて選ぶ（Shift で足す・クリックで外す）', () => {
+  const { v, caps } = make();
+  v.setData('short', 30, KEEPS, [{ start: 100, end: 130, text: 'えっ' }, { start: 300, end: 320, text: 'うそ' }], -1, [], [90, 340], 100);
+  const rows = v.rows();
+  // 字幕の行から映像の行まで、ショートの 20〜70 を囲む
+  v.press(v.x(20), rows.cap.y + 5);
+  v.move(v.x(70), rows.video.y + 5);
+  expect(v.boxRect()).not.toBeNull();
+  v.release(v.x(70), rows.video.y + 5);
+  expect(v.boxRect()).toBeNull();
+  expect(v.selection()).toEqual({ keeps: [0, 1], caps: [0, 1] });
+  expect(caps).toEqual([]); // 囲んだときは一覧の選択は変えない
+  // 字幕の行だけを囲む：字幕だけ
+  v.press(v.x(65), rows.cap.y + 5);
+  v.release(v.x(85), rows.cap.y + 20);
+  expect(v.selection()).toEqual({ keeps: [], caps: [1] });
+  // Shift を押して映像の 1 つめをクリック：足す。もう一度で外す
+  v.press(v.x(10), rows.video.y + 10, true);
+  v.release(v.x(10), rows.video.y + 10);
+  expect(v.selection()).toEqual({ keeps: [0], caps: [1] });
+  v.press(v.x(10), rows.video.y + 10, true);
+  v.release(v.x(10), rows.video.y + 10);
+  expect(v.selection()).toEqual({ keeps: [], caps: [1] });
+  // 何も無い所（字幕の行の 40）をクリック：選ぶのをやめる
+  v.press(v.x(40), rows.cap.y + 10);
+  v.release(v.x(40), rows.cap.y + 10);
+  expect(v.hasSelection()).toBe(false);
 });
 
 test('拡大して全体に戻す', () => {

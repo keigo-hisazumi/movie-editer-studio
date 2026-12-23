@@ -6,7 +6,7 @@
  * - 元動画：外した所も含めてそのまま再生する（外した文を戻すか決めるとき）
  * キー：Space 再生・停止／← → 1 フレーム（Shift で 10 フレーム）／Return 頭へ／B いまの位置で分割／T R 拡大・縮小／
  *       Shift+Z 全体／Tab ショートと元動画の切り替え／[ ] いまの位置を区間の頭・終わりに／I O いまの位置を字幕の頭・終わりに／
- *       / いまの位置で字幕を分ける／N 字幕を足す／Delete 選んだクリップ・字幕を消す／Ctrl(⌘)+Z 取り消し／Ctrl(⌘)+S 保存
+ *       / いまの位置で字幕を分ける／N 字幕を足す／Delete 選んだクリップ・字幕をまとめて消す／Ctrl(⌘)+Z 取り消し／Ctrl(⌘)+S 保存
  * 再生中・フレーム送り・タイムラインのクリックで位置が動くと、字幕の一覧の選択がその位置の字幕に付いていく
  * （字幕の文字を入力している間は動かさない）
  */
@@ -61,7 +61,7 @@ const baseName = (p: string): string => p.split(/[\\/]/).pop() ?? p;
 
 const HELP =
   'Space 再生・停止／← → 1 フレーム（Shift で 10）／Return 頭へ／B いまの位置で分割／T R 拡大・縮小／Shift+Z 全体／' +
-  'クリップをダブルクリック → Delete で消す／[ ] いまの位置を区間の頭・終わりに／I O いまの位置を字幕の頭・終わりに／' +
+  '目盛りをドラッグで位置を動かす／字幕・映像をドラッグで囲んで選ぶ（Shift で足す）→ Delete でまとめて消す／[ ] いまの位置を区間の頭・終わりに／I O いまの位置を字幕の頭・終わりに／' +
   'N 字幕を足す／H 選んだ字幕を冒頭に置く（もう一度で外す）／Tab ショート・元動画／Shift+S つまみの音';
 
 /** つまみ（タイムラインのクリック・ドラッグ）で鳴らす音の長さ（秒）。1 コマずつの移動は 2 コマ分 */
@@ -695,16 +695,31 @@ export class Editor {
     this.startEdit(i);
   }
 
-  /** タイムラインで選んだクリップを消す（映像・音声なら残す区間、字幕なら字幕） */
+  /** タイムラインのクリップを 1 つ消す（映像・音声なら残す区間、字幕なら字幕） */
   deleteClip(kind: ClipKind, i: number): void {
+    this.deleteClips(kind === 'keep' ? [i] : [], kind === 'cap' ? [i] : []);
+  }
+
+  /** タイムラインで選んだ区間と字幕をまとめて消す（取り消し 1 回で戻る） */
+  deleteClips(keepIdx: number[], capIdx: number[]): void {
     this.timeline.selectClip(null);
-    if (kind === 'keep') {
-      if (i < 0 || i >= this.keeps.length || this.keeps.length <= 1) return; // 区間が無くなるとショートが無くなるので、最後の 1 つは消さない
-      this.change(this.keeps.filter((_, j) => j !== i));
-    } else if (i >= 0 && i < this.captions.length) {
-      this.cap = i;
-      this.capDel();
+    if (this.editingRow !== null) this.finishEdit(true);
+    const dk = new Set(keepIdx.filter((i) => i >= 0 && i < this.keeps.length));
+    const dc = new Set(capIdx.filter((i) => i >= 0 && i < this.captions.length));
+    if (dk.size && dk.size >= this.keeps.length) {
+      // 区間が無くなるとショートが無くなるので、全部は消さない
+      this.setMessage('残す区間を全部は消せません（1 つは残してください）');
+      setTimeout(() => this.message.startsWith('残す区間を全部は') && this.setMessage(''), 3000);
+      return;
     }
+    if (!dk.size && !dc.size) return;
+    const keeps = dk.size ? this.keeps.filter((_, j) => !dk.has(j)) : null;
+    const caps = dc.size ? this.captions.filter((_, j) => !dc.has(j)) : null;
+    if (caps) {
+      this.cap = -1;
+      this.caret = null;
+    }
+    this.change(keeps, caps);
   }
 
   /** タイムラインでクリップの端をドラッグした（delta はフレーム）。ドラッグ中は見せるだけで、離したら直す */
@@ -973,9 +988,11 @@ export class Editor {
       }
       return false;
     }
-    const sel = this.timeline.selClip;
-    if (sel && (k === 'Delete' || k === 'Backspace')) this.deleteClip(...sel);
-    else if (sel && k === 'Escape') this.timeline.selectClip(null);
+    const sel = this.timeline.hasSelection();
+    if (sel && (k === 'Delete' || k === 'Backspace')) {
+      const { keeps, caps } = this.timeline.selection();
+      this.deleteClips(keeps, caps);
+    } else if (sel && k === 'Escape') this.timeline.selectClip(null);
     else if (k === ' ' || k === 'Spacebar' || k === '　') this.toggle();
     else if ((lower === 't' || lower === 'r') && !e.shiftKey) this.timeline.zoomBy(lower === 't' ? 1.25 : 0.8);
     else if (k === 'ArrowRight' || k === 'ArrowLeft') {

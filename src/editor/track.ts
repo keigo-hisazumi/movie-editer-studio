@@ -4,8 +4,10 @@
  * 動画編集ソフト（Premiere など）と同じく、左から右へ時間が流れ、拡大・スクロールできる。
  * - ショートの表示：横軸はショートの時間（残す区間をつなげたもの）。区間の切れ目に縦の線
  * - 元動画の表示：横軸は元動画の時間（トピックの区間）。外した所は暗く
- * クリック・ドラッグでその位置へ動き、字幕をクリックするとその字幕を選ぶ。字幕・映像・音声のクリップの端をドラッグすると長さを変える。
- * クリップをダブルクリックで選び、Delete で消す。
+ * 上の目盛りをクリック・ドラッグするとその位置へ動く（タイムラインの位置を動かすのは目盛りだけ）。
+ * 字幕・映像・音声の行をドラッグすると、囲んだ範囲の字幕・映像のクリップをまとめて選ぶ（Shift・⌘（Ctrl）を押しながらなら足す）。
+ * クリップをクリックするとそのクリップだけを選び（字幕なら一覧でも選ぶ）、何も無い所をクリックすると選ぶのをやめる。
+ * 選んだクリップは Delete でまとめて消す。字幕・映像・音声のクリップの端をドラッグすると長さを変える。
  * ホイールで横にスクロール、⌘（Ctrl）＋ホイール・下のつまみ・T（拡大）R（縮小）で拡大・縮小（ホイールの向きは一般のソフトと逆）。
  */
 import { timecode } from '../lib/fmt';
@@ -76,7 +78,10 @@ export class TrackView {
 
   onCaptionEdit: ((i: number) => void) | null = null; // 字幕をダブルクリックした
   trimming = false;
-  selClip: Clip | null = null; // ダブルクリックで選んだクリップ
+  /** 選んだ映像・音声のクリップ（残す区間の番号） */
+  selKeeps = new Set<number>();
+  /** 選んだ字幕の番号 */
+  selCaps = new Set<number>();
   mode: Mode = 'short';
   fps = 30;
   keeps: Keep[] = [];
@@ -98,6 +103,8 @@ export class TrackView {
   private h = 0;
   private trim: [ClipKind, number, Edge, number] | null = null; // 端をドラッグ中（種類・番号・端・押した x）
   private drag = false;
+  /** 字幕・映像の行をドラッグして囲んでいる（押した x・y、いまの x・y、押す前の選択に足すか、押す前の選択） */
+  private box: { x0: number; y0: number; x1: number; y1: number; add: boolean; keeps: Set<number>; caps: Set<number> } | null = null;
   private paintedKey = '';
   /** 冒頭に置く一言の印（元動画のフレーム。無ければ null） */
   private hook: Keep | null = null;
@@ -311,12 +318,54 @@ export class TrackView {
     return tl.captionPieces(this.keeps, this.hook);
   }
 
+  /** クリップを 1 つだけ選ぶ（null なら選ぶのをやめる） */
   selectClip(clip: Clip | null): void {
-    if (clip?.[0] !== this.selClip?.[0] || clip?.[1] !== this.selClip?.[1]) {
-      this.selClip = clip;
-      this.version += 1;
-      this.update();
-    }
+    this.setSelection(clip?.[0] === 'keep' ? [clip[1]] : [], clip?.[0] === 'cap' ? [clip[1]] : []);
+  }
+
+  /** 選ぶクリップを変える（同じなら描き直さない） */
+  setSelection(keeps: Iterable<number>, caps: Iterable<number>): void {
+    const k = new Set(keeps);
+    const c = new Set(caps);
+    if (sameSet(k, this.selKeeps) && sameSet(c, this.selCaps)) return;
+    this.selKeeps = k;
+    this.selCaps = c;
+    this.version += 1;
+    this.update();
+  }
+
+  /** 選んでいるクリップ（番号の小さい順） */
+  selection(): { keeps: number[]; caps: number[] } {
+    const sorted = (s: Set<number>) => [...s].sort((a, b) => a - b);
+    return { keeps: sorted(this.selKeeps), caps: sorted(this.selCaps) };
+  }
+
+  hasSelection(): boolean {
+    return this.selKeeps.size > 0 || this.selCaps.size > 0;
+  }
+
+  /** 囲んでいる四角（ドラッグ中だけ） */
+  boxRect(): Rect | null {
+    if (!this.box) return null;
+    const { x0, y0, x1, y1 } = this.box;
+    return { x: Math.min(x0, x1), y: Math.min(y0, y1), w: Math.abs(x1 - x0), h: Math.abs(y1 - y0) };
+  }
+
+  /** x0〜x1・y0〜y1 の四角にかかるクリップ（字幕の番号・残す区間の番号） */
+  clipsIn(x0: number, y0: number, x1: number, y1: number): { keeps: number[]; caps: number[] } {
+    const rows = this.rows();
+    const [xa, xb] = [Math.min(x0, x1), Math.max(x0, x1)];
+    const [ya, yb] = [Math.min(y0, y1), Math.max(y0, y1)];
+    const fa = this.left + (xa - HEAD_W) / this.ppf;
+    const fb = this.left + (xb - HEAD_W) / this.ppf;
+    // 幅の無い四角（クリック）はその位置にあるものだけ
+    const hit = (a: number, b: number) => (fa === fb ? a <= fa && fa < b : a < fb && b > fa);
+    const onRow = (r: Rect) => ya < r.y + r.h && yb >= r.y;
+    const caps = new Set<number>();
+    if (onRow(rows.cap)) for (const [a, b, , , i] of this.blocks) if (hit(a, b)) caps.add(i);
+    const keeps: number[] = [];
+    if (onRow(rows.video) || onRow(rows.audio)) this.clipRanges().forEach(([a, b], i) => hit(a, b) && keeps.push(i));
+    return { keeps, caps: [...caps].sort((a, b) => a - b) };
   }
 
   captionHit(x: number): number | null {
@@ -549,14 +598,15 @@ export class TrackView {
     this.clips(g, rows.video, C.video, '映像');
     this.clips(g, rows.audio, C.audio, null);
     this.wave(g, rows.audio);
-    if (this.selClip?.[0] === 'keep') {
-      // ダブルクリックで選んだ区間（映像・音声）を白い枠で
+    if (this.selKeeps.size) {
+      // 選んだ区間（映像・音声）を白い枠で
       const ranges = this.clipRanges();
-      const sel = ranges[this.selClip[1]];
-      if (sel) {
+      g.strokeStyle = 'white';
+      g.lineWidth = 2;
+      for (const i of this.selKeeps) {
+        const sel = ranges[i];
+        if (!sel) continue;
         const [a, b] = sel;
-        g.strokeStyle = 'white';
-        g.lineWidth = 2;
         for (const r of [rows.video, rows.audio]) {
           roundRect(g, this.x(a) + 1, r.y + 1, Math.max(1, this.x(b) - this.x(a)) - 2, r.h - 2, 3);
           g.stroke();
@@ -565,6 +615,15 @@ export class TrackView {
     }
     this.captionsRow(g, rows.cap);
     this.hookMark(g, rows);
+    const box = this.boxRect();
+    if (box && (box.w >= 3 || box.h >= 3)) {
+      // 囲んでいる四角
+      g.fillStyle = 'rgba(120,170,255,0.15)';
+      g.fillRect(box.x, box.y, box.w, box.h);
+      g.strokeStyle = 'rgba(160,200,255,0.9)';
+      g.lineWidth = 1;
+      g.strokeRect(box.x + 0.5, box.y + 0.5, box.w, box.h);
+    }
     if (this.mode === 'short') {
       g.strokeStyle = 'rgba(0,0,0,0.63)';
       g.lineWidth = 2;
@@ -699,7 +758,7 @@ export class TrackView {
       const x1 = this.x(b);
       if (x1 < HEAD_W || x0 > this.w) continue;
       const w = Math.max(2, x1 - x0) - 1;
-      const sel = i === this.selected;
+      const sel = i === this.selected || this.selCaps.has(i);
       g.fillStyle = kept ? (sel ? C.capSel : C.cap) : C.capOut;
       roundRect(g, x0 + 0.5, r.y + 0.5, w, r.h - 1, 3);
       g.fill();
@@ -757,44 +816,83 @@ export class TrackView {
     return [kind, i, edge];
   }
 
-  /** 左ボタンを押した（テストからも呼ぶ） */
-  press(x: number, y: number): void {
+  /** 左ボタンを押した（テストからも呼ぶ）。add：Shift・⌘（Ctrl）を押している（いまの選択に足す） */
+  press(x: number, y: number, add = false): void {
     if (x < HEAD_W) return;
-    this.selectClip(null);
+    if (y < RULER_H + GAP) {
+      // 上の目盛り：その位置へ動く（ドラッグで続けて動く）
+      this.drag = true;
+      this.seekX(x);
+      return;
+    }
     const hit = this.edgeAt(x, y);
     if (hit && this.onTrim) {
+      this.selectClip(null);
       this.trim = [...hit, x];
       this.trimming = true;
       this.onTrim(hit[0], hit[1], hit[2], 0, false);
       return;
     }
-    if (contains(this.rows().cap, x, y)) {
-      const i = this.captionHit(x);
-      if (i !== null) {
-        this.onCaption(i);
-        return;
-      }
-    }
-    this.drag = true;
-    this.seekX(x);
+    // 字幕・映像・音声の行：囲んで選び始める（離したときに動いていなければクリック）
+    this.box = { x0: x, y0: y, x1: x, y1: y, add, keeps: new Set(this.selKeeps), caps: new Set(this.selCaps) };
   }
 
-  move(x: number): void {
+  move(x: number, y?: number): void {
     if (this.trim) {
       const [kind, i, edge] = this.trim;
       this.onTrim?.(kind, i, edge, this.trimDelta(x), false);
+    } else if (this.box) {
+      this.box.x1 = x;
+      this.box.y1 = y ?? this.box.y1;
+      if (this.isBoxDrag()) {
+        const { keeps, caps } = this.clipsIn(this.box.x0, this.box.y0, this.box.x1, this.box.y1);
+        const base = this.box.add ? this.box : { keeps: [], caps: [] };
+        this.selKeeps = new Set([...base.keeps, ...keeps]);
+        this.selCaps = new Set([...base.caps, ...caps]);
+      }
+      this.version += 1; // 四角を描き直す
+      this.update();
     } else if (this.drag) this.seekX(x);
   }
 
-  release(x: number): void {
+  release(x: number, y?: number): void {
     if (this.trim) {
       const [kind, i, edge] = this.trim;
       const delta = this.trimDelta(x);
       this.trim = null;
       this.trimming = false;
       this.onTrim?.(kind, i, edge, delta, true);
+    } else if (this.box) {
+      this.move(x, y);
+      const box = this.box;
+      this.box = null;
+      this.version += 1;
+      if (Math.abs(box.x1 - box.x0) < 3 && Math.abs(box.y1 - box.y0) < 3) this.clickAt(box.x0, box.y0, box.add, box);
+      this.update();
     }
     this.drag = false;
+  }
+
+  private isBoxDrag(): boolean {
+    const b = this.box!;
+    return Math.abs(b.x1 - b.x0) >= 3 || Math.abs(b.y1 - b.y0) >= 3;
+  }
+
+  /** 字幕・映像・音声の行をクリックした：そのクリップだけを選ぶ（足すときは足す・外す）。何も無い所なら選ぶのをやめる */
+  private clickAt(x: number, y: number, add: boolean, before: { keeps: Set<number>; caps: Set<number> }): void {
+    const { keeps, caps } = this.clipsIn(x, y, x, y);
+    const capHit = caps.length ? caps[0] : null;
+    if (add) {
+      const k = new Set(before.keeps);
+      const c = new Set(before.caps);
+      const flip = (s: Set<number>, i: number) => (s.has(i) ? s.delete(i) : s.add(i));
+      for (const i of keeps) flip(k, i);
+      if (capHit !== null) flip(c, capHit);
+      this.setSelection(k, c);
+      return;
+    }
+    this.setSelection(keeps, capHit !== null ? [capHit] : []);
+    if (capHit !== null) this.onCaption(capHit); // 一覧でもその字幕を選ぶ
   }
 
   private trimDelta(x: number): number {
@@ -805,19 +903,19 @@ export class TrackView {
     if (e.button !== 0 || e.detail > 1) return; // ダブルクリックの 2 回目は dblclick で
     e.preventDefault();
     const [x, y] = this.pos(e);
-    this.press(x, y);
+    this.press(x, y, e.shiftKey || e.metaKey || e.ctrlKey);
   }
 
   private readonly onWindowMove = (e: MouseEvent): void => {
-    if (this.trim || this.drag) this.move(this.pos(e)[0]);
+    if (this.trim || this.drag || this.box) this.move(...this.pos(e));
   };
 
   private readonly onWindowUp = (e: MouseEvent): void => {
-    if (this.trim || this.drag) this.release(this.pos(e)[0]);
+    if (this.trim || this.drag || this.box) this.release(...this.pos(e));
   };
 
   private hover(e: MouseEvent): void {
-    if (this.trim || this.drag) return;
+    if (this.trim || this.drag || this.box) return;
     const [x, y] = this.pos(e);
     const hit = x >= HEAD_W ? this.edgeAt(x, y) : null;
     this.canvas.style.cursor = hit ? edgeCursor(hit[2]) : 'default';
@@ -859,6 +957,10 @@ export class TrackView {
     const k = e.deltaMode === 1 ? 40 : e.deltaMode === 2 ? 800 : 1;
     this.wheelBy(e.deltaX * k, e.deltaY * k, e.ctrlKey || e.metaKey, this.pos(e)[0]);
   }
+}
+
+function sameSet(a: Set<number>, b: Set<number>): boolean {
+  return a.size === b.size && [...a].every((x) => b.has(x));
 }
 
 function roundRect(g: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number): void {

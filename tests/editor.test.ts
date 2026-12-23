@@ -226,10 +226,10 @@ test('クリップをダブルクリックで選び、Delete で消す（映像�
   const rows = tv.rows();
   // 2 つめの区間（元動画 600〜630、ショート 60〜90）をダブルクリック
   tv.doubleClick([tv.x(75), rows.audio.y + rows.audio.h / 2]);
-  expect(tv.selClip).toEqual(['keep', 1]);
+  expect(tv.selection()).toEqual({ keeps: [1], caps: [] });
   press(e, 'Delete');
   expect(e.keeps).toEqual([{ start: 300, end: 360 }]);
-  expect(tv.selClip).toBeNull();
+  expect(tv.hasSelection()).toBe(false);
   e.cap = -1;
   press(e, 'Delete'); // 何も選んでいなければ何も消さない
   expect([e.keeps.length, e.captions.length]).toEqual([1, 2]);
@@ -240,6 +240,30 @@ test('クリップをダブルクリックで選び、Delete で消す（映像�
   tv.doubleClick([tv.x(10), rows.cap.y + rows.cap.h / 2]);
   expect(e.cap).toBe(0);
   expect(e.editingRow).toBe(0);
+});
+
+test('ドラッグで囲んだ区間と字幕を Delete でまとめて消す（取り消し 1 回で戻る）', () => {
+  const { e } = make();
+  const tv = e.timeline;
+  const rows = tv.rows();
+  // ショートの 65〜80 を、字幕の行から音声の行まで囲む：区間 1 と字幕 1
+  tv.press(tv.x(65), rows.cap.y + 5);
+  tv.release(tv.x(80), rows.audio.y + 10);
+  expect(tv.selection()).toEqual({ keeps: [1], caps: [1] });
+  press(e, 'Delete');
+  expect(e.keeps).toEqual([{ start: 300, end: 360 }]);
+  expect(e.captions.map((c) => c.text)).toEqual(['えっ待って']);
+  expect(tv.hasSelection()).toBe(false);
+  e.doUndo();
+  expect(e.keeps.length).toBe(2);
+  expect(e.captions.length).toBe(2);
+  // 区間を全部選んだら消さない（字幕も消さない）
+  tv.press(tv.x(1), rows.video.y + 5);
+  tv.release(tv.x(89), rows.cap.y + 5);
+  expect(tv.selection()).toEqual({ keeps: [0, 1], caps: [0, 1] });
+  press(e, 'Delete');
+  expect([e.keeps.length, e.captions.length]).toEqual([2, 2]);
+  expect(e.message).toContain('全部は消せません');
 });
 
 test('一覧の字幕はいつも入力欄。クリック 1 回で選んで直し始め、ほかの行へ移れる', () => {
