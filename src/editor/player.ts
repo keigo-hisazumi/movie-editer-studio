@@ -10,12 +10,15 @@
  * - 音声を読めないとき（前の serve・区間の外）は、<video> の音と時計で再生する（切れ目は同じく入れ替え）
  * - 音の出力は開いている間ずっと動かしておき（無音を鳴らす）、止まっていれば動き出してから映像と一緒に再生し始める。
  *   再生中に音の時計が止まったら（出力の機器の切り替えなど）、その間は映像の時計で進め、動き出したら音を映像に合わせ直す
+ * - 画面オフ・スリープ・出力の機器の切り替えから戻ったら、AudioContext を作り直す（running のまま音が出なくなることがあるため。away.ts）。
+ *   再生中なら、次に再生し始めるときに作り直す
  *
  * そのほか：止めている間に位置を変えると <video> はその位置のコマを出す。serve の動画は HTTP の Range で読む（CORS は要らない）
  */
 import { locate, startOf, type Seg } from '../lib/plan';
 import { PlayMeter, type PlayStats } from './meter';
 import { playGrain } from './audioclock';
+import { watchAway } from './away';
 
 export interface Player {
   /** 画面に置く要素 */
@@ -117,6 +120,9 @@ export class VideoPlayer implements Player {
   private ctxSeenAt = 0;
   /** 音の時計が止まっている間（映像の時計で進め、動き出したら音を映像に合わせて鳴らし直す） */
   private stalled = false;
+  /** 戻ってきたが再生中だったので、次に再生し始めるときに AudioContext を作り直す */
+  private renewPending = false;
+  private unwatch: () => void;
 
   private playing = false;
   /** 音の時計で再生しているか（false なら <video> の音と時計） */
@@ -158,6 +164,35 @@ export class VideoPlayer implements Player {
     // 音の出力は、ユーザーの操作の後でないと動かせないことがある（WebKit）。最初の操作で動かしておく
     window.addEventListener('pointerdown', this.wake, true);
     window.addEventListener('keydown', this.wake, true);
+    this.unwatch = watchAway(this.refresh);
+  }
+
+  /** 画面オフ・スリープ・出力の機器の切り替えから戻った：AudioContext を作り直す（読んだ音はそのまま使う） */
+  private refresh = (why: string): void => {
+    if (!this.ctx || this.destroyed) return;
+    if (this.playing) {
+      this.renewPending = true;
+      return;
+    }
+    this.renew(why);
+  };
+
+  private renew(why: string): void {
+    const old = this.ctx;
+    const Ctx = window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (!old || !Ctx || this.destroyed) return;
+    this.renewPending = false;
+    try {
+      this.keepAlive?.stop();
+    } catch {
+      // もう止まった
+    }
+    this.keepAlive = null;
+    this.grain = null;
+    void old.close().catch(() => undefined);
+    this.ctx = new Ctx({ latencyHint: 'interactive' });
+    this.wake();
+    console.warn('AudioContext を作り直しました', why);
   }
 
   /**
@@ -275,6 +310,7 @@ export class VideoPlayer implements Player {
 
   play(plan: Seg[]): void {
     this.stop();
+    if (this.renewPending) this.renew('再生中に戻ってきていた');
     this.meter = new PlayMeter(performance.now());
     this.quality0 = this.dropped() ?? 0;
     const ctx = this.ctx;
@@ -665,6 +701,7 @@ export class VideoPlayer implements Player {
   destroy(): void {
     this.destroyed = true;
     this.stop();
+    this.unwatch();
     window.removeEventListener('pointerdown', this.wake, true);
     window.removeEventListener('keydown', this.wake, true);
     try {
