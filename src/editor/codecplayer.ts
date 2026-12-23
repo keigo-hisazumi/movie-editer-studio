@@ -129,9 +129,10 @@ export class CodecPlayer implements Player {
     this.el.append(this.canvas);
     this.g = this.canvas.getContext('2d');
     this.audio.onStall = () => this.meter?.event('audioStall');
-    this.audio.onRenew = (why) => {
+    this.audio.onRenew = (why, stuck) => {
       console.warn('AudioContext を作り直しました', why);
-      void writeLog('音の出力を作り直しました', why).catch(() => undefined);
+      // 戻ってきたときの作り直しは毎回なので、記録には書かない（動かなかったときだけ書く）
+      if (stuck) void writeLog('音の出力を作り直しました', why).catch(() => undefined);
     };
   }
 

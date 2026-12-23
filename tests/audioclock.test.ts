@@ -88,3 +88,66 @@ test('元動画の表示：読んだ音声（トピックの区間の前後）�
   expect(dur).toBeCloseTo(29.94, 5); // 160 秒（読んだ音声の終わり）まで
   clock.destroy();
 });
+
+function setVisibility(v: 'hidden' | 'visible'): void {
+  Object.defineProperty(document, 'visibilityState', { value: v, configurable: true });
+  document.dispatchEvent(new Event('visibilitychange'));
+}
+
+test('画面が隠れていた後に見えるようになったら、止めている間の AudioContext を作り直す（running のまま音が出なくなるため）', async () => {
+  vi.stubGlobal('AudioContext', FakeCtx);
+  const now = vi.spyOn(performance, 'now');
+  now.mockReturnValue(1000);
+  const clock = new AudioClock();
+  const renews: [string, boolean][] = [];
+  clock.onRenew = (why, stuck) => renews.push([why, stuck]);
+  await clock.setAudio(new ArrayBuffer(8), 0);
+  expect(await clock.ready(5)).toBe(true);
+  setVisibility('hidden');
+  now.mockReturnValue(1500);
+  setVisibility('visible'); // すぐ戻った：作り直さない
+  expect(FakeCtx.made.length).toBe(1);
+  setVisibility('hidden');
+  now.mockReturnValue(60_000);
+  setVisibility('visible');
+  expect(FakeCtx.made.length).toBe(2);
+  expect(FakeCtx.made[0].state).toBe('closed');
+  expect(renews.length).toBe(1);
+  expect(renews[0][1]).toBe(false); // 念のための作り直し（記録には書かない）
+  expect(await clock.ready(5)).toBe(true);
+  expect(clock.covers([{ s: 1, e: 2 }])).toBe(true); // 読んだ音はそのまま
+  clock.destroy();
+  now.mockRestore();
+  setVisibility('visible');
+});
+
+test('再生中に戻ってきたら、作り直した出力でいまの位置から鳴らし直す', async () => {
+  vi.stubGlobal('AudioContext', FakeCtx);
+  const now = vi.spyOn(performance, 'now');
+  now.mockReturnValue(0);
+  const clock = new AudioClock();
+  await clock.setAudio(new ArrayBuffer(8), 0);
+  expect(await clock.ready(5)).toBe(true);
+  clock.start([{ s: 0, e: 30 }], 0);
+  const old = FakeCtx.made[0];
+  old.currentTime = 5; // 5 秒鳴らした
+  now.mockReturnValue(5000);
+  expect(clock.elapsed()).toBeCloseTo(5, 2);
+  clock.refresh('テスト');
+  const fresh = FakeCtx.made[1];
+  expect(old.state).toBe('closed');
+  await Promise.resolve();
+  expect(fresh.state).toBe('running');
+  // 新しい出力の時刻が進むまでは壁の時計で進める
+  now.mockReturnValue(5500);
+  expect(clock.elapsed()).toBeCloseTo(5.5, 2);
+  fresh.currentTime = 0.1;
+  now.mockReturnValue(5600);
+  const at = clock.elapsed()!;
+  expect(at).toBeCloseTo(5.6, 2);
+  expect(fresh.starts.length).toBe(1);
+  const [, offset] = fresh.starts[0];
+  expect(offset).toBeCloseTo(at + 0.06, 2); // いまの位置（＋余裕）から
+  clock.destroy();
+  now.mockRestore();
+});

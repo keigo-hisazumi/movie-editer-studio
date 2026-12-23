@@ -6,8 +6,10 @@
  * - 開いている間は音の出力を動かしたままにする（無音を鳴らす）。止まっていた出力は動き出すまで時間がかかるため
  * - 音の時計が止まったら（出力の機器の切り替えなど）、その間は壁の時計で進め、動き出したら音をいまの位置から鳴らし直す
  * - AudioContext が動かないまま（resume しても running にならない・時刻が進まない）なら、作り直す。読んだ音（AudioBuffer）はそのまま使える
+ * - 画面オフ・スリープ・出力の機器の切り替えから戻ったときも作り直す。running のまま時刻も進むのに音が出ないことがあり、見分けられないため（away.ts）
  */
 import { startOf, type Seg } from '../lib/plan';
+import { watchAway } from './away';
 
 /** 音を鳴らし始めるまでの余裕（秒） */
 const LEAD = 0.06;
@@ -73,13 +75,33 @@ export class AudioClock {
   private destroyed = false;
   /** 音が止まったとき（再生の記録に数える） */
   onStall: (() => void) | null = null;
-  /** AudioContext を作り直したとき（記録に残す） */
-  onRenew: ((why: string) => void) | null = null;
+  /** AudioContext を作り直したとき（stuck：動かないので作り直した。false なら戻ってきたので念のため作り直した） */
+  onRenew: ((why: string, stuck: boolean) => void) | null = null;
+  private unwatch: () => void;
 
   constructor() {
     window.addEventListener('pointerdown', this.wake, true);
     window.addEventListener('keydown', this.wake, true);
+    this.unwatch = watchAway(this.refresh);
   }
+
+  /**
+   * 画面オフ・スリープ・出力の機器の切り替えから戻った：AudioContext を作り直す。
+   * 再生中なら、新しい出力が動き出すまで壁の時計で進め、動き出したらいまの位置から鳴らし直す（elapsed() の止まったときと同じ）
+   */
+  refresh = (why: string): void => {
+    if (!this.ctx || this.destroyed) return;
+    const playing = this.t0 !== null && !!this.buf;
+    const el = playing ? this.elapsed() : null;
+    this.renew(why, false);
+    const fresh = this.ctx;
+    if (!playing || el === null || !fresh) return;
+    const now = performance.now();
+    this.stalledAt = { el, wall: now };
+    this.seen = fresh.currentTime;
+    this.seenAt = now;
+    void fresh.resume().catch(() => undefined);
+  };
 
   /** 音の出力を動かしておく（最初の操作の後でないと動かせないことがある） */
   wake = (): void => {
@@ -139,7 +161,7 @@ export class AudioClock {
    * AudioContext を作り直す（いまのものが動かないとき）。読んだ音はそのまま使う。
    * 鳴らしていた音は止めるので、鳴らし直すのは呼んだ側
    */
-  private renew(why: string): void {
+  private renew(why: string, stuck = true): void {
     const old = this.ctx;
     if (!old || this.destroyed) return;
     this.renewedAt = performance.now();
@@ -155,7 +177,7 @@ export class AudioClock {
     void old.close().catch(() => undefined);
     this.ctx = this.makeContext();
     this.wake();
-    this.onRenew?.(why);
+    this.onRenew?.(why, stuck);
   }
 
   /** つまみ（スクラブ）の音 */
@@ -294,6 +316,7 @@ export class AudioClock {
   destroy(): void {
     this.destroyed = true;
     this.stop();
+    this.unwatch();
     window.removeEventListener('pointerdown', this.wake, true);
     window.removeEventListener('keydown', this.wake, true);
     try {
