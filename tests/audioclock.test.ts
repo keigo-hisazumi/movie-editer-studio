@@ -151,3 +151,23 @@ test('再生中に戻ってきたら、作り直した出力でいまの位置�
   clock.destroy();
   now.mockRestore();
 });
+
+test('ほかのアプリ（Premiere など）から戻ってきたら、AudioContext を作り直す', async () => {
+  vi.stubGlobal('AudioContext', FakeCtx);
+  const now = vi.spyOn(performance, 'now');
+  now.mockReturnValue(10_000);
+  const clock = new AudioClock();
+  await clock.setAudio(new ArrayBuffer(8), 0);
+  expect(await clock.ready(5)).toBe(true);
+  window.dispatchEvent(new Event('blur'));
+  now.mockReturnValue(11_000);
+  window.dispatchEvent(new Event('focus')); // すぐ戻った：作り直さない
+  expect(FakeCtx.made.length).toBe(1);
+  window.dispatchEvent(new Event('blur'));
+  now.mockReturnValue(100_000);
+  window.dispatchEvent(new Event('focus'));
+  expect(FakeCtx.made.length).toBe(2);
+  expect(FakeCtx.made[0].state).toBe('closed');
+  clock.destroy();
+  now.mockRestore();
+});
