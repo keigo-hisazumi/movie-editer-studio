@@ -633,6 +633,24 @@ test('H：字幕を冒頭に置く。ショートの頭から再生すると一�
   expect(e.hook).toEqual({ start: 600, end: 630 });
 });
 
+test('タイムラインで字幕を複数選んで H・「冒頭に置く」：まとめて 1 つの印にする（もう一度で外す）', () => {
+  const { e } = make();
+  const tv = e.timeline;
+  const rows = tv.rows();
+  // 字幕の行をドラッグして、2 つの字幕（300〜330・600〜630）を囲む
+  tv.press(tv.x(5), rows.cap.y + 5);
+  tv.release(tv.x(85), rows.cap.y + 20);
+  expect(tv.selection().caps).toEqual([0, 1]);
+  e.el.querySelector<HTMLButtonElement>('.hook-btn')!.click();
+  expect(e.hook).toEqual({ start: 300, end: 630 });
+  expect(e.el.querySelectorAll('tr.cap-hook').length).toBe(2);
+  expect(tv.selection().caps).toEqual([0, 1]); // 選んだまま（もう一度押すと外せる）
+  press(e, 'h');
+  expect(e.hook).toBeNull();
+  press(e, 'z', { metaKey: true });
+  expect(e.hook).toEqual({ start: 300, end: 630 });
+});
+
 test('冒頭に置く一言をカットで外したら、印も外す（取り消しで戻る）', () => {
   const { e } = make();
   e.seek(610);
