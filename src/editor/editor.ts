@@ -62,7 +62,7 @@ const baseName = (p: string): string => p.split(/[\\/]/).pop() ?? p;
 const HELP =
   'Space 再生・停止／← → 1 フレーム（Shift で 10）／Return 頭へ／B いまの位置で分割／T R 拡大・縮小／Shift+Z 全体／' +
   '目盛りをドラッグで位置を動かす／字幕・映像をドラッグで囲んで選ぶ（Shift で足す）→ Delete でまとめて消す／[ ] いまの位置を区間の頭・終わりに／I O いまの位置を字幕の頭・終わりに／' +
-  'N 字幕を足す／H 選んだ字幕を冒頭に置く（もう一度で外す）／Tab ショート・元動画／Shift+S つまみの音';
+  'N 字幕を足す／H 選んだ字幕を冒頭に置く（タイムラインで複数選ぶとまとめて。もう一度で外す）／Tab ショート・元動画／Shift+S つまみの音';
 
 /** つまみ（タイムラインのクリック・ドラッグ）で鳴らす音の長さ（秒）。1 コマずつの移動は 2 コマ分 */
 const SCRUB_SEC = 0.08;
@@ -763,13 +763,22 @@ export class Editor {
   /** H：選んだ字幕（選んでいなければいまの位置の字幕）を冒頭に置く一言の印に足す・外す */
   toggleHook(): void {
     if (this.editingRow !== null) this.finishEdit(true);
-    const i = this.target();
+    const many = this.timeline.selection().caps;
+    if (many.length >= 2) {
+      // タイムラインで字幕を 2 つ以上選んでいる：まとめて 1 つの印にする（もう一度押すと外す）
+      this.setHook(tl.hookFromCaptions(this.captions, many, this.hook));
+      return;
+    }
+    const i = many.length === 1 ? many[0] : this.target();
     if (i < 0) {
       this.setMessage('冒頭に置く字幕を選んでから押してください');
       setTimeout(() => this.message.startsWith('冒頭に置く字幕を') && this.setMessage(''), 2500);
       return;
     }
-    const next = tl.toggleHook(this.captions, this.hook, i);
+    this.setHook(tl.toggleHook(this.captions, this.hook, i));
+  }
+
+  private setHook(next: Keep | null): void {
     this.undo.push([this.keeps, this.captions, this.doc.hook]);
     if (next) this.doc.hook = next;
     else delete this.doc.hook;

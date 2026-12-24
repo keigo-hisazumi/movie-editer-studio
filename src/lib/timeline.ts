@@ -250,6 +250,18 @@ export function shortKeeps(keeps: Keep[], hook: Keep | null | undefined): Keep[]
 }
 
 /**
+ * 選んだ字幕（2 つ以上）をまとめて冒頭に置く一言の印にする。新しい印（外すなら null）を返す。
+ * 印はトピックに 1 つ（edit.json の hook は 1 つの範囲）なので、いちばん前の字幕の頭からいちばん後ろの字幕の終わりまで。
+ * いまの印がちょうどその範囲なら外す（もう一度押すと外れる）
+ */
+export function hookFromCaptions(caps: Caption[], idx: number[], hook: Keep | null | undefined): Keep | null {
+  const sel = idx.map((i) => caps[i]).filter((c): c is Caption => !!c);
+  if (!sel.length) return hook ?? null;
+  const span = { start: Math.min(...sel.map((c) => c.start)), end: Math.max(...sel.map((c) => c.end)) };
+  return hook && hook.start === span.start && hook.end === span.end ? null : span;
+}
+
+/**
  * 字幕 i を冒頭に置く一言の印に足す・外す。新しい印（無くすなら null）を返す。
  * - 印が無い：その字幕の範囲を印にする
  * - 印の中の字幕：その字幕だけの印なら印ごと外す。端の字幕なら印から外す。真ん中なら印ごと外す
