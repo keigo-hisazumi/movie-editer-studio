@@ -223,6 +223,7 @@ describe('ホームの一覧（ビューアと同じ画面）', () => {
     await tick();
     m.pages.stop();
     expect(asked[0]).toContain('作り直します');
+    expect(asked[0]).toContain('前の声のまま'); // 前のファイルは残るので、作ったショートの声は変わらない
     expect(m.posted).toEqual([{ action: 'voice', video: SRC.rel }]);
     expect(m.body.querySelector<HTMLButtonElement>('button[data-voice]')!.disabled).toBe(true);
   });

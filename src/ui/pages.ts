@@ -255,7 +255,7 @@ export class Pages {
         .querySelector('h1')
         ?.insertAdjacentHTML(
           'afterend',
-          `<p><button class=small data-voice ${redoing ? 'disabled' : ''} title="声の処理（ノイズ除去・コンプなど）をやり直して ${esc(this.route.name)}_voice を作り直す">声を作り直す</button></p>`,
+          `<p><button class=small data-voice ${redoing ? 'disabled' : ''} title="声の処理（ノイズ除去・コンプなど）をやり直して、新しい版の声（${esc(this.route.name)}_voice_v2 など）を作る">声を作り直す</button></p>`,
         );
     }
     // カットのあるトピック・カットのカードに「開く」（編集画面。カット・字幕を直して、Premiere に書き出す・ショートを作る）
@@ -336,8 +336,8 @@ export class Pages {
       void (async () => {
         if (
           !(await this.ask(
-            `${name} の声（_voice）を作り直します。数分かかり、できたら今のファイルと入れ替わります。` +
-              '作ったカット・ショート（Premiere のプロジェクトも）は新しい声で鳴ります。よいですか？',
+            `${name} の声（_voice）を作り直します。数分かかり、_voice_v2 のように版の付いた新しいファイルになります（今のファイルは残ります）。` +
+              '作ったショート（Premiere のプロジェクト）は前の声のままです。新しい声にするには、この後でショートを作り直してください。よいですか？',
           ))
         )
           return;
