@@ -211,6 +211,24 @@ pub fn check(repo: &str, quick: bool) -> Value {
     json!({"ok": ok, "repo": repo, "quick": quick, "items": items})
 }
 
+/// つなぐだけのときの確かめ。本体は別に動いているので、この Mac に足りないものがあっても止めない（ok はいつも true）。
+/// 本体がこの Mac にあれば（here）、movie-editer の確かめも任意の項目として出す
+pub fn check_connect(repo: &str, url: &str, here: bool, quick: bool) -> Value {
+    let detail = if here { format!("{url}（この Mac に常駐している本体）") } else { format!("{url}（この Mac では本体を動かしません）") };
+    let mut items = vec![item("connect", "つなぐ本体", "ok", false, &detail, Value::Null)];
+    let r = expand_home(repo.trim());
+    if here && !repo.trim().is_empty() && is_repo(&r) {
+        items.extend(host_items());
+        items.extend(doctor_items(&r, quick));
+        mark_waiting(&mut items, missing_volume(&r));
+        add_rust(&mut items, which("cargo").is_some(), which("brew").is_some());
+        for i in items.iter_mut() {
+            i["required"] = json!(false);
+        }
+    }
+    json!({"ok": true, "repo": repo, "quick": quick, "connect": true, "items": items})
+}
+
 /// 声の処理がまだ入っていなくて Rust（cargo）が無ければ、声の処理の前に Rust の項目を足す
 /// （ノイズ除去の deepfilterlib は Mac 向けの出来上がったものが無く、入れるときに Rust でビルドする）
 pub fn add_rust(items: &mut Vec<Value>, has_cargo: bool, has_brew: bool) {
@@ -425,6 +443,17 @@ mod tests {
         mark_waiting(&mut items, Some("RAID".into()));
         assert_eq!((items[0]["status"].as_str(), items[0]["waiting"].as_bool()), (Some("warn"), Some(true)));
         assert_eq!(items[1]["status"], "missing");
+    }
+
+    #[test]
+    fn connect_only_needs_nothing_here() {
+        // movie-editer・Homebrew などが無い Mac でも ok（「準備」で止めない）
+        let r = check_connect("", "http://mac-mini.local:8765", false, true);
+        assert_eq!((r["ok"].as_bool(), r["items"].as_array().unwrap().len()), (Some(true), 1));
+        assert!(r["items"][0]["detail"].as_str().unwrap().contains("mac-mini.local"));
+        // 前の movie-editer のフォルダが設定に残っていても、ほかの Mac の本体につなぐときは見ない
+        let r = check_connect("/no/such", "http://mac-mini.local:8765", false, true);
+        assert_eq!(r["items"].as_array().unwrap().len(), 1);
     }
 
     #[test]

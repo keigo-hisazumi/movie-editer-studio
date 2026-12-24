@@ -652,3 +652,18 @@ test('字幕が無い所で H を押しても印は付けない', () => {
   expect(e.hook).toBeNull();
   expect(e.message).toContain('字幕を選んでから');
 });
+
+test('本体が別の Mac にあるとき：ショートのプロジェクトは本体の Mac で開くよう案内する', async () => {
+  const fake = new FakeServe();
+  fake.premiere = ['queued'];
+  const dialogs = new FakeDialogs();
+  const opts = { player: new FakePlayer(), dialogs, premierePollMs: 1, premiereWaitMs: 5, jobPollMs: 1 };
+  const e = new Editor(fake.api('http://mac-mini.local:8765'), '20261017', 2, structuredClone(TOPIC), null, opts);
+  open.push(e);
+  e.data.short = { revision: 1, project: '/Volumes/RAID/a_short_r0001.prproj' };
+  expect(await e.openShort()).toBe(false);
+  expect(dialogs.shown.at(-1)![1]).toBe('この Mac では開けません');
+  expect(dialogs.shown.at(-1)![2]).toContain('本体のある Mac の Premiere');
+  await e.makeShort();
+  expect(dialogs.shown.at(-1)![2]).toContain('本体のある Mac で Premiere を開くと');
+});

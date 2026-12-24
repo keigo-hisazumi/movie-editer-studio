@@ -232,7 +232,7 @@ export class Pages {
     const head = this.body.querySelector('#sources + p');
     const scan = head?.querySelector('button[data-request=scan]');
     if (head && scan) {
-      head.innerHTML = 'studio が常駐させている serve が、依頼を 1 本ずつ順に処理します。';
+      head.innerHTML = '本体（serve）が、依頼を 1 本ずつ順に処理します。';
       scan.removeAttribute('disabled');
       scan.textContent = '一覧を更新';
       head.append(' ', scan);

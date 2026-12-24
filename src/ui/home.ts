@@ -1,9 +1,9 @@
 /**
  * ホーム：ビューア（movie-editer-viewer）と同じ画面（pages.ts。ビューアのコードと見た目で、元動画・出力一覧・動画ごとのトピックと
  * カット・学習・依頼）と、studio だけのもの：
- * - serve の URL（既定 http://127.0.0.1:8765。Windows など別の PC からは、Mac で `serve --lan` にしてその URL）
- * - movie-editer のフォルダ（アプリがメニューバーに常駐して serve --watch を動かし続ける。画面を閉じても止めない。
- *   ターミナルで起動した serve がすでに動いていれば、それを使う）
+ * - 本体（serve）の動かし方：この Mac の studio が動かす（メニューバーに常駐して serve --watch を動かし続ける。画面を閉じても
+ *   止めない。すでに動いている serve があれば、それを使う）か、つなぐだけ（この Mac に常駐させた本体・ほかの Mac の本体）
+ * - serve の URL（既定 http://127.0.0.1:8765）・movie-editer のフォルダ・本体を起動し直すための合言葉
  * - 常駐の様子（serve・ビューアの依頼・処理中の依頼・movie-editer を新しくした後の再起動）
  */
 import { domDialogs } from './dialogs';
@@ -11,8 +11,9 @@ import { open as openDialog } from '@tauri-apps/plugin-dialog';
 import { Api, localPort } from '../lib/api';
 import { esc } from '../lib/fmt';
 import { listen } from '@tauri-apps/api/event';
-import { inTauri, restartServe, serveLog, serviceConfig, serviceStatus, setService, type EnvResult, type ServiceStatus } from '../lib/native';
-import { loadPlayerKind, loadScrubAudio, loadSettings, savePlayerKind, saveScrubAudio, saveSettings } from '../lib/settings';
+import { inTauri, restartServe, serveLog, serviceConfig, serviceStatus, setService, setUpdateKey, type EnvResult, type ServeApiStatus, type ServiceStatus } from '../lib/native';
+import { connectOnly, DEFAULT_PORT, DEFAULT_URL, loadPlayerKind, loadScrubAudio, loadSettings, normalizeUrl, savePlayerKind, saveScrubAudio, saveSettings } from '../lib/settings';
+import { SCHEMA_VERSION } from 'movie-editer-schema';
 import { FolderSettingsView } from './folders';
 import { installViewerCss, Pages } from './pages';
 
@@ -33,17 +34,47 @@ export function envNotice(r: EnvResult | null): string | null {
   return null;
 }
 
+/** 本体の外付けのドライブが使えない理由（使える・前の serve で分からないなら null） */
+export function storageNotice(api: ServeApiStatus | null | undefined): string | null {
+  const s = api?.storage;
+  if (!s || s.ok) return null;
+  return s.missing.length ? `本体の Mac で、外付けのドライブ「${s.missing.join('・')}」がつながるのを待っています` : `本体の Mac で、外付けのドライブを${s.error}`;
+}
+
+/** 本体とこの studio の版が合わないときの知らせ（合っていれば null） */
+export function versionNotice(api: ServeApiStatus | null | undefined): string | null {
+  const v = api?.schema;
+  if (v === undefined || v === SCHEMA_VERSION) return null;
+  const old = v < SCHEMA_VERSION ? '本体（movie-editer）' : 'この studio ';
+  return `本体とこの studio の版が合いません（データの形：本体 ${v}・studio ${SCHEMA_VERSION}）。${old}を更新してください`;
+}
+
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
 
 /**
  * 常駐に movie-editer のフォルダを伝え（この PC の serve のとき）、serve につながるまで待つ。つながらなければその理由。
  * 起動時の確かめ（新しい Mac の初めての起動では 1 分ほどかかる）の間は待ち時間に数えない（全体で 3 分まで）。
- * 待っている間の様子は onWait に渡す
+ * 待っている間の様子は onWait に渡す。
+ * connect（つなぐだけ。ほかの Mac の URL ならいつも）なら、serve を起動せずに waitSec 秒までつながるのを待つ
  */
-export async function ensureServe(api: Api, repo: string, onWait?: (msg: string) => void): Promise<string | null> {
+export async function ensureServe(api: Api, repo: string, onWait?: (msg: string) => void, connect = false, waitSec = 5): Promise<string | null> {
   const port = localPort(api.base);
-  if (inTauri() && port !== null) await setService(repo, port).catch(() => undefined);
+  const only = connectOnly({ serveUrl: api.base, connect });
+  if (inTauri()) await setService(repo, port ?? DEFAULT_PORT, only, only ? api.base : '').catch(() => undefined);
   if (await api.alive()) return null;
+  if (only) {
+    onWait?.('本体につないでいます…');
+    for (let n = 0; n < waitSec; n++) {
+      await sleep(1000);
+      if (await api.alive()) return null;
+    }
+    const why = storageNotice(await api.status().catch(() => null));
+    if (why) return why;
+    return port !== null
+      ? `${api.base} の本体につながりません。この Mac に本体が常駐しているか（movie-editer のフォルダで .venv/bin/python -m shorts setup service）を確かめてください`
+      : `${api.base} の本体につながりません。本体の Mac が起きているか、同じ LAN にいるか、` +
+          'この Mac のシステム設定 ▸ プライバシーとセキュリティ ▸ ローカルネットワーク で studio を許しているかを確かめてください';
+  }
   if (!repo || port === null || !inTauri()) {
     const hint = 'Mac で .venv/bin/python -m shorts serve を起動するか、movie-editer のフォルダを設定してください';
     return `${api.base} につながりません。${hint}`;
@@ -75,7 +106,10 @@ export async function ensureServe(api: Api, repo: string, onWait?: (msg: string)
 /** 常駐の様子の 1 行（HTML） */
 export function serviceLine(s: ServiceStatus | null): string {
   if (!s) return '';
+  const host = s.api?.host;
   const mode: Record<string, string> = {
+    connected: host ? `本体：${esc(host)} につながっています` : '本体：つながっています',
+    disconnected: '本体：つながりません（つながると自動で読み直します）',
     running: '常駐：serve 動作中',
     external: 'serve：ほかで起動したものを使用中',
     starting: '常駐：serve を起動しています…',
@@ -85,11 +119,13 @@ export function serviceLine(s: ServiceStatus | null): string {
     off: '',
   };
   const parts = [mode[s.mode] ?? ''];
+  const storage = storageNotice(s.api);
+  if (storage) parts.push(esc(storage));
   const w = s.api?.watch;
-  if (w) parts.push(w.enabled ? (w.reason ? `ビューアの依頼：受け付け中（${esc(w.reason)}）` : 'ビューアの依頼：受け付け中') : `ビューアの依頼：無効（${esc(w.reason)}）`);
+  if (w && !storage) parts.push(w.enabled ? (w.reason ? `ビューアの依頼：受け付け中（${esc(w.reason)}）` : 'ビューアの依頼：受け付け中') : `ビューアの依頼：無効（${esc(w.reason)}）`);
   const j = s.api?.jobs;
   if (j?.running) {
-    const r = j.running as { action?: string; video?: string; step?: string };
+    const r = j.running;
     parts.push(`処理中：${esc(r.video ?? '')} ${esc(r.action ?? '')} ${esc(r.step ?? '')}`);
   }
   if (j && j.queued > 0) parts.push(`待ち ${j.queued} 件`);
@@ -100,6 +136,10 @@ export class Home {
   readonly el: HTMLElement;
   private readonly url: HTMLInputElement;
   private readonly repo: HTMLInputElement;
+  private readonly mode: HTMLSelectElement;
+  private readonly key: HTMLInputElement;
+  /** 本体につながらなかった（つなぐだけのとき。つながったら読み直す） */
+  private failed = false;
   private readonly status: HTMLElement;
   private readonly service: HTMLElement;
   private readonly conn: HTMLDetailsElement;
@@ -118,10 +158,17 @@ export class Home {
       <main>
         <details class="conn"><summary class="muted small">設定</summary>
         <form class="settings">
+          <label for="set-mode">本体（serve）</label>
+          <div class="row"><select id="set-mode" name="mode">
+            <option value="child">この Mac の studio が動かす</option>
+            <option value="connect">つなぐだけ（常駐させた本体・別の Mac の本体を使う）</option>
+          </select></div>
           <label>serve の URL</label>
-          <div class="row"><input name="url" spellcheck="false"><button type="submit" class="primary">つなぐ</button></div>
-          <label>movie-editer のフォルダ</label>
-          <div class="row"><input name="repo" spellcheck="false" placeholder="この PC で serve を起動するときだけ（例 ~/movie-editer）"><button type="button" class="pick">選ぶ…</button></div>
+          <div class="row"><input name="url" spellcheck="false" placeholder="例 http://mac-mini.local:8765"><button type="submit" class="primary">つなぐ</button></div>
+          <label class="repo-row">movie-editer のフォルダ</label>
+          <div class="row repo-row"><input name="repo" spellcheck="false" placeholder="この Mac に movie-editer があるときだけ（例 ~/movie-editer）"><button type="button" class="pick">選ぶ…</button></div>
+          <label class="key-row" hidden>合言葉</label>
+          <div class="row key-row" hidden><input name="key" type="password" autocomplete="off"><button type="button" class="save-key">覚える</button><span class="muted small key-note"></span></div>
         </form>
         <div class="settings play-settings">
           <label for="set-player">再生のやり方</label>
@@ -139,6 +186,8 @@ export class Home {
     const form = this.el.querySelector('form')!;
     this.url = form.querySelector('[name=url]')!;
     this.repo = form.querySelector('[name=repo]')!;
+    this.mode = form.querySelector('[name=mode]')!;
+    this.key = form.querySelector('[name=key]')!;
     this.status = this.el.querySelector('.status')!;
     this.service = this.el.querySelector('.service')!;
     this.conn = this.el.querySelector('.conn')!;
@@ -154,8 +203,14 @@ export class Home {
     if (typeof ResizeObserver !== 'undefined') {
       new ResizeObserver(() => this.el.style.setProperty('--head-h', `${header.offsetHeight}px`)).observe(header);
     }
-    this.url.value = s.serveUrl;
-    this.repo.value = s.repo;
+    this.syncSettings();
+    this.mode.addEventListener('change', () => {
+      // この Mac で動かすなら、別の Mac の URL は使わない（残すと「つなぐだけ」に戻ってしまう）
+      if (this.mode.value === 'child' && localPort(normalizeUrl(this.url.value)) === null) this.url.value = DEFAULT_URL;
+      this.showMode();
+    });
+    this.url.addEventListener('input', () => this.showMode());
+    form.querySelector('.save-key')!.addEventListener('click', () => void this.saveKey());
     // 再生の設定（この PC だけ。変えたらすぐ保存）
     const player = this.el.querySelector<HTMLSelectElement>('[name=player]')!;
     const scrub = this.el.querySelector<HTMLInputElement>('[name=scrub]')!;
@@ -169,6 +224,7 @@ export class Home {
       player.value = loadPlayerKind();
       scrub.checked = loadScrubAudio();
       if (this.host.api) void this.folders.load();
+      void this.showKey();
     });
     this.service.querySelector('.restart')!.addEventListener('click', () => void this.restart());
     for (const b of this.el.querySelectorAll('.open-prepare')) b.addEventListener('click', () => this.host.openPrepare());
@@ -189,6 +245,41 @@ export class Home {
     form.querySelector('.pick')!.addEventListener('click', () => void this.pickRepo());
   }
 
+  /** 保存してある接続の設定を欄に出す（「準備」の画面で変わっていることがある） */
+  syncSettings(): void {
+    const s = loadSettings();
+    this.url.value = s.serveUrl;
+    this.repo.value = s.repo;
+    this.mode.value = connectOnly(s) ? 'connect' : 'child';
+    this.showMode();
+  }
+
+  /** 選んだ動かし方で使う欄だけを出す。合言葉は、ほかの Mac の本体のときだけ要る（この Mac の本体ならアプリがファイルを読む） */
+  private showMode(): void {
+    const remote = localPort(normalizeUrl(this.url.value)) === null;
+    const connect = this.mode.value === 'connect';
+    for (const e of this.el.querySelectorAll<HTMLElement>('.repo-row')) e.hidden = connect && remote;
+    for (const e of this.el.querySelectorAll<HTMLElement>('.key-row')) e.hidden = !(connect && remote);
+  }
+
+  private async showKey(): Promise<void> {
+    const c = await serviceConfig().catch(() => null);
+    this.key.placeholder = c?.has_key ? '（入れてあります。変えるときだけ）' : '本体の Mac の ~/.config/shorts/update-key の中身';
+  }
+
+  private async saveKey(): Promise<void> {
+    const note = this.el.querySelector<HTMLElement>('.key-note')!;
+    if (!inTauri() || !this.key.value.trim()) return;
+    try {
+      await setUpdateKey(this.key.value);
+      this.key.value = '';
+      note.textContent = '覚えました（本体を起動し直すときに使います）';
+      await this.showKey();
+    } catch (e) {
+      note.textContent = `覚えられませんでした：${String(e)}`;
+    }
+  }
+
   private async pickRepo(): Promise<void> {
     if (!inTauri()) return;
     const d = await openDialog({ directory: true, title: 'movie-editer のフォルダ', defaultPath: this.repo.value || undefined });
@@ -206,17 +297,38 @@ export class Home {
 
   showService(s: ServiceStatus | null): void {
     const outdated = !!s?.api?.outdated;
-    const mine = s?.mode === 'running' || s?.mode === 'stopped';
+    // 起動し直せるもの：studio が起動した serve か、合言葉で頼める本体
+    const mine = s?.mode === 'running' || s?.mode === 'stopped' || (s?.mode === 'connected' && !!s.api?.restart);
     let line = serviceLine(s);
     if (outdated) line += '・movie-editer が新しくなっています（serve を再起動すると反映されます）';
+    const version = versionNotice(s?.api);
+    if (version) line += `・${esc(version)}`;
     this.service.querySelector('.line')!.innerHTML = line;
-    this.service.classList.toggle('warn', outdated || s?.mode === 'stopped');
+    const bad = s?.mode === 'stopped' || s?.mode === 'disconnected' || !!version || !!storageNotice(s?.api);
+    this.service.classList.toggle('warn', outdated || bad);
+    // つながらなかった本体につながった（スリープから戻った・ドライブがつながったなど）：一覧を読み直す
+    const back = s?.mode === 'connected' && !storageNotice(s.api);
+    const reload = back && this.failed && !this.el.hidden;
+    if (reload) void this.reload();
     (this.service.querySelector('.restart') as HTMLButtonElement).hidden = !(mine && (outdated || s?.mode === 'stopped'));
   }
 
   private async restart(): Promise<void> {
     const st = await serviceStatus().catch(() => null);
     const busy = !!st?.api?.jobs?.running || (st?.api?.jobs?.queued ?? 0) > 0;
+    if (connectOnly(loadSettings())) {
+      // 処理中かは本体が確かめる（処理中なら断られる）
+      try {
+        await restartServe();
+      } catch (e) {
+        await domDialogs.warn('本体を起動し直せませんでした', String(e));
+        return;
+      }
+      this.setStatus('本体を起動し直しています…');
+      await sleep(2000);
+      await this.reload(40);
+      return;
+    }
     if (busy && !(await domDialogs.confirm('serve の再起動', '処理中・待ちの依頼があります。serve を再起動すると止まります。再起動しますか？', '再起動'))) return;
     await restartServe();
     this.setStatus('serve を再起動しています…');
@@ -230,20 +342,26 @@ export class Home {
     this.status.hidden = !html;
   }
 
-  /** serve につないで、いまのページ（一覧・動画）を読み直す */
-  async reload(): Promise<void> {
-    const url = this.url.value.trim() || loadSettings().serveUrl;
+  /** serve につないで、いまのページ（一覧・動画）を読み直す。waitSec は、つなぐだけのときに待つ秒数 */
+  async reload(waitSec?: number): Promise<void> {
+    this.failed = false;
+    const url = normalizeUrl(this.url.value);
+    const connect = connectOnly({ serveUrl: url, connect: this.mode.value === 'connect' });
+    this.url.value = url;
+    this.mode.value = connect ? 'connect' : 'child';
+    this.showMode();
     let repo = this.repo.value.trim();
     if (!repo && inTauri()) {
       // 「準備」で入れた movie-editer は常駐の設定にある（空のまま伝えると serve を止めてしまう）
       repo = (await serviceConfig().catch(() => null))?.repo ?? '';
       this.repo.value = repo;
     }
-    saveSettings({ serveUrl: url, repo });
+    saveSettings({ serveUrl: url, repo, connect });
     this.host.api = new Api(url);
     this.setStatus('つないでいます…');
-    const err = await ensureServe(this.host.api, repo, (m) => this.setStatus(esc(m)));
+    const err = await ensureServe(this.host.api, repo, (m) => this.setStatus(esc(m)), connect, waitSec);
     if (err) {
+      this.failed = connect;
       this.setStatus(esc(err), true);
       this.conn.open = true;
       this.pages.stop();

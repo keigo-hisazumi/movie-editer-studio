@@ -6,14 +6,15 @@
  *   設定できていても「変える」で選び直せる。出力フォルダは前の中身を新しい所に写してから変える（前のものは消さない））
  * - manual：「やり方」（手順・コマンドのコピー・ターミナルやシステム設定・リンクを開く）
  * - app：「更新する」（studio 自身の新しい版を入れて起動し直す。Releases の latest.json を 1 日 1 回確かめる）
+ * 本体を別の Mac で動かしているなら、「つなぐ」でその本体につなぐだけにする（この Mac には何も入れなくてよい）。
  * 必須がすべて OK になると「一覧へ」で一覧に進める。メニューバーの「準備・確認…」からいつでも開ける。
  */
 import { domDialogs } from './dialogs';
 import { open as openDialog } from '@tauri-apps/plugin-dialog';
 import { listen } from '@tauri-apps/api/event';
 import { esc } from '../lib/fmt';
-import { envCheck, installAppUpdate, openExternal, runFix, serviceStatus, type EnvItem, type EnvResult } from '../lib/native';
-import { loadSettings, saveSettings } from '../lib/settings';
+import { envCheck, installAppUpdate, openExternal, runFix, serviceStatus, setService, type EnvItem, type EnvResult } from '../lib/native';
+import { connectOnly, DEFAULT_PORT, loadSettings, normalizeUrl, saveSettings } from '../lib/settings';
 
 export interface PrepareHost {
   /** 一覧に進む */
@@ -77,6 +78,10 @@ export class Prepare {
         <span class="grow"></span>
         <button type="button" class="go">一覧へ</button>
       </div>
+      <form class="connect">
+        <span>別の Mac で動いている本体につなぐだけなら、この Mac には何も入れなくて大丈夫です。</span>
+        <input name="body-url" spellcheck="false" placeholder="例 http://mac-mini.local:8765"><button type="submit">つなぐ</button>
+      </form>
       <div class="items"></div>
       <pre class="log mono" hidden></pre>`;
     this.list = this.el.querySelector('.items')!;
@@ -86,6 +91,10 @@ export class Prepare {
     this.el.querySelector('.recheck')!.addEventListener('click', () => void this.check(true));
     this.el.querySelector('.full')!.addEventListener('click', () => void this.check(false));
     this.el.querySelector('.go')!.addEventListener('click', () => this.host.done());
+    this.el.querySelector('.connect')!.addEventListener('submit', (e) => {
+      e.preventDefault();
+      void this.connect(this.el.querySelector<HTMLInputElement>('[name=body-url]')!.value);
+    });
     void listen<string>('studio://setup-log', (e) => this.addLog(e.payload));
     // 裏の詳しい確かめが終わったら差し替える
     void listen<EnvResult>('studio://env', (e) => {
@@ -103,6 +112,23 @@ export class Prepare {
     this.running = on;
     this.el.classList.toggle('running', on);
     for (const b of this.el.querySelectorAll<HTMLButtonElement>('button')) b.disabled = on;
+  }
+
+  /** 別の Mac の本体につなぐだけにして、一覧に進む */
+  async connect(input: string): Promise<void> {
+    if (!input.trim()) {
+      this.msg.innerHTML = '<span class="warn">本体のある Mac の URL を入れてください（例 http://mac-mini.local:8765）</span>';
+      return;
+    }
+    const s = { ...loadSettings(), serveUrl: normalizeUrl(input), connect: true };
+    try {
+      await setService(s.repo, DEFAULT_PORT, true, s.serveUrl);
+    } catch (e) {
+      this.msg.innerHTML = `<span class="warn">設定できませんでした：${esc(String(e))}</span>`;
+      return;
+    }
+    saveSettings(s);
+    if ((await this.check(true))?.ok) this.host.done();
   }
 
   async check(quick: boolean): Promise<EnvResult | null> {
@@ -123,7 +149,10 @@ export class Prepare {
   show(r: EnvResult): void {
     this.res = r;
     const missing = r.items.filter((i) => i.required && i.status !== 'ok');
-    this.msg.innerHTML = r.ok
+    (this.el.querySelector('.connect') as HTMLElement).hidden = !!r.connect;
+    this.msg.innerHTML = r.connect
+      ? '本体につなぐだけの設定です。この Mac で必須のものはありません（変えるのは一覧の「設定」）。'
+      : r.ok
       ? '必須のものはそろっています。任意のものは使うときに直せます。'
       : `<span class="warn">必須のものが ${missing.length} 件足りません（${missing.map((i) => esc(i.title)).join('・')}）。直すまで serve は起動しません。</span>`;
     (this.el.querySelector('.go') as HTMLButtonElement).hidden = !r.ok;
@@ -193,7 +222,13 @@ export class Prepare {
     if ((f.kind === 'auto' && f.setup === 'update') || f.kind === 'app') {
       const st = await serviceStatus().catch(() => null);
       const busy = !!st?.api?.jobs?.running || (st?.api?.jobs?.queued ?? 0) > 0;
-      if (busy && !(await domDialogs.confirm('更新', '処理中・待ちの依頼があります。更新すると serve を起動し直すので止まります。更新しますか？', '更新'))) return false;
+      const only = connectOnly(loadSettings());
+      if (busy && only && f.kind === 'auto') {
+        // 本体は処理中だと起動し直せない（studio 自身の更新は、本体が別に動いているので止まらない）
+        await domDialogs.warn('更新', '処理中・待ちの依頼があります。終わってから更新してください。');
+        return false;
+      }
+      if (busy && !only && !(await domDialogs.confirm('更新', '処理中・待ちの依頼があります。更新すると serve を起動し直すので止まります。更新しますか？', '更新'))) return false;
     }
     if (f.kind === 'app') {
       this.setBusy(true);
