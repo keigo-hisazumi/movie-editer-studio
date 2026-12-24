@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Tauri が書き出すときに、アプリの Info.plist に足すもの -->
+<plist version="1.0">
+<dict>
+  <!-- ほかの Mac の本体につなぐとき（macOS 15 から許可が要る） -->
+  <key>NSLocalNetworkUsageDescription</key>
+  <string>家の LAN にある別の Mac で動いている movie-editer の本体につなぐために使います。</string>
+  <!-- 標準の再生（video 要素）で、LAN の中の http の動画を読めるように -->
+  <key>NSAppTransportSecurity</key>
+  <dict>
+    <key>NSAllowsLocalNetworking</key>
+    <true/>
+  </dict>
+</dict>
+</plist>

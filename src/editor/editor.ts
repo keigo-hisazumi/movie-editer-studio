@@ -11,7 +11,7 @@
  * （字幕の文字を入力している間は動かさない）
  */
 import type { EditDoc } from 'movie-editer-schema';
-import { Api, ApiError, type JobItem, type Peaks, type PremiereJob, type ShortResult, type TopicData } from '../lib/api';
+import { Api, ApiError, localPort, type JobItem, type Peaks, type PremiereJob, type ShortResult, type TopicData } from '../lib/api';
 import { clock, frames, timecode } from '../lib/fmt';
 import * as tl from '../lib/timeline';
 import type { Caption, Edge, Keep } from '../lib/timeline';
@@ -1071,6 +1071,11 @@ export class Editor {
       : 'Premiere のプロジェクトがまだありません（作り直すと作られます）';
   }
 
+  /** 本体が別の Mac で動いているか（ファイルと Premiere は本体の Mac の側にある） */
+  private get remote(): boolean {
+    return localPort(this.api.base) === null;
+  }
+
   /** 作ったショートの Premiere のプロジェクトを開く */
   async openShort(): Promise<boolean> {
     const path = this.data.short?.project;
@@ -1079,6 +1084,10 @@ export class Editor {
       await (this.opts.openFile ?? openExternal)(path);
       return true;
     } catch (e) {
+      if (this.remote) {
+        await this.dialogs.warn('この Mac では開けません', `${baseName(path)}\n本体のある Mac の Premiere で開いてください（ファイルは本体の Mac の側にあります）。`);
+        return false;
+      }
       await this.dialogs.warn('ショートを開けませんでした', `${baseName(path)}\n${e instanceof Error ? e.message : String(e)}`);
       return false;
     }
@@ -1147,7 +1156,7 @@ export class Editor {
     } else {
       await this.dialogs.info(
         'ショートの XML と字幕を作りました',
-        `${head}\nPremiere からの返事がまだありません。Premiere を開くと（ウィンドウ ▸ エクステンション ▸ movie-editer）、` +
+        `${head}\nPremiere からの返事がまだありません。${this.remote ? '本体のある Mac で ' : ''}Premiere を開くと（ウィンドウ ▸ エクステンション ▸ movie-editer）、` +
           `${prproj} が作られます。\n${files}\n\n${where}`,
       );
     }

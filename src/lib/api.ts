@@ -1,10 +1,10 @@
 /**
  * movie-editer の serve（shorts/studio.py）の API を呼ぶ。
  *
- * serve は Mac で動かす（`.venv/bin/python -m shorts serve`）。Windows など別の PC からは、Mac で `serve --lan` にして
- * その URL（例 http://<名前>.local:8765）を設定する。
+ * serve は Mac で動かす（studio が起動するか、`shorts setup service` で常駐させる）。別の Mac からは、常駐させた本体の
+ * URL（例 http://<名前>.local:8765）を設定する。
  */
-import type { EditDoc, JobItem, LearningDoc, SourceItem, TopicItem, VideoDoc } from 'movie-editer-schema';
+import type { EditDoc, JobItem, LearningDoc, ServeStatus, SourceItem, TopicItem, VideoDoc } from 'movie-editer-schema';
 
 export type { JobItem, LearningDoc, SourceItem, TopicItem, VideoDoc };
 export type JobAction = 'topics' | 'cut' | 'learn' | 'short' | 'voice';
@@ -170,6 +170,11 @@ export class Api {
     } catch {
       return false;
     }
+  }
+
+  /** serve の状態（外付けのドライブを待っている間は、これだけが答える） */
+  status(): Promise<Partial<ServeStatus>> {
+    return this.call('/api/status', 'GET', undefined, 5000);
   }
 
   videos(): Promise<VideoSummary[]> {

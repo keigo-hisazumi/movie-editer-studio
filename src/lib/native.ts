@@ -5,6 +5,7 @@
  * 動画（<video>）は CORS が要らないので、画面から serve の URL をそのまま読む。
  */
 import { invoke } from '@tauri-apps/api/core';
+import type { ServeStatus } from 'movie-editer-schema';
 
 export interface HttpResponse {
   status: number;
@@ -72,30 +73,34 @@ export interface ServiceConfig {
   repo: string;
   port: number;
   prevent_sleep: boolean;
+  /** つなぐだけ（serve を起動せず、url の本体を使う） */
+  connect: boolean;
+  url: string;
+  /** 本体を起動し直すための合言葉を入れてあるか（合言葉そのものは画面に渡さない） */
+  has_key: boolean;
 }
 
-/** serve の /api/status（movie-editer の shorts/service.py） */
-export interface ServeApiStatus {
-  api?: number;
-  commit?: string;
-  outdated?: boolean;
-  service?: boolean;
-  watch?: { enabled: boolean; connected: boolean; reason: string; last_scan: string | null };
-  jobs?: { running: Record<string, unknown> | null; queued: number; last: Record<string, unknown> | null };
-}
+/** serve の /api/status（前の serve には無い項目もある） */
+export type ServeApiStatus = Partial<ServeStatus>;
 
-/** 常駐の様子（off・starting・running・external・stopped） */
+/** 常駐の様子（connected・disconnected は、つなぐだけのとき） */
 export interface ServiceStatus {
-  mode: 'off' | 'setup' | 'waiting' | 'starting' | 'running' | 'external' | 'stopped';
+  mode: 'off' | 'setup' | 'waiting' | 'starting' | 'running' | 'external' | 'stopped' | 'connected' | 'disconnected';
   message: string;
   api: ServeApiStatus | null;
 }
 
-/** movie-editer のフォルダとポートを決める（アプリが保存し、serve --watch を起動し直して見張る） */
-export const setService = (repo: string, port: number): Promise<ServiceConfig> => invoke('set_service', { repo, port });
+/**
+ * 使う serve を決める（アプリが保存する）。connect なら起動せずに url の本体を見張り、
+ * そうでなければ repo の serve --watch を port で起動して見張る
+ */
+export const setService = (repo: string, port: number, connect: boolean, url: string): Promise<ServiceConfig> =>
+  invoke('set_service', { repo, port, connect, url });
+/** 本体を起動し直すための合言葉を覚える（空なら忘れる） */
+export const setUpdateKey = (key: string): Promise<ServiceConfig> => invoke('set_update_key', { key });
 export const serviceConfig = async (): Promise<ServiceConfig | null> => (inTauri() ? invoke<ServiceConfig>('service_config') : null);
 export const serviceStatus = async (): Promise<ServiceStatus | null> => (inTauri() ? invoke<ServiceStatus>('service_status') : null);
-/** アプリが起動した serve を起動し直す */
+/** serve を起動し直す（つなぐだけのときは本体に頼む。依頼の処理中・合言葉が違うなどなら例外（理由）） */
 export const restartServe = (): Promise<void> => invoke('restart_serve');
 /** アプリが起動した serve の出力（最後の 4000 文字ほど） */
 export const serveLog = (): Promise<string> => invoke<string>('serve_log');
@@ -138,6 +143,8 @@ export interface EnvResult {
   ok: boolean;
   repo: string;
   quick: boolean;
+  /** つなぐだけのときの結果か */
+  connect?: boolean;
   items: EnvItem[];
 }
 

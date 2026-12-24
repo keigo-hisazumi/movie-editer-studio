@@ -2,13 +2,15 @@
  * ホームの「設定」の「素材のフォルダ」：BGM・効果音・画像などの素材のフォルダと、画像のフォルダの中で使うフォルダを選び直す。
  * - 今の値は serve の GET /api/settings/folders（config.yaml・config.local.yaml・style.md を重ねたもの）
  * - 変えるときは `shorts setup config <引数> <値>`（config.local.yaml の行だけ書き換える）。書いた後アプリが serve を起動し直す
+ * - 本体が別の Mac にあるときは見るだけ（設定ファイルは本体の Mac にある）
  * - 「使わない」は空にする（その素材を付けない）。画像のフォルダの中で使うフォルダを 1 つも選ばなければ、すべてを使う
  */
 import { domDialogs } from './dialogs';
 import { open as openDialog } from '@tauri-apps/plugin-dialog';
-import type { Api, FolderSettings } from '../lib/api';
+import { localPort, type Api, type FolderSettings } from '../lib/api';
 import { esc } from '../lib/fmt';
 import { inTauri, runFix, serviceStatus } from '../lib/native';
+import { connectOnly, loadSettings } from '../lib/settings';
 
 /** 設定の画面の中身（素材のフォルダの行と、使う画像のフォルダのチェック） */
 export function folderSettingsHtml(s: FolderSettings): string {
@@ -76,6 +78,11 @@ export class FolderSettingsView {
     try {
       this.body.innerHTML = folderSettingsHtml(await this.api().folderSettings());
       this.msg.textContent = '';
+      // 設定ファイルは本体の Mac にあるので、ほかの Mac からは見るだけ
+      if (localPort(this.api().base) === null) {
+        for (const b of this.el.querySelectorAll('button, input')) (b as HTMLButtonElement | HTMLInputElement).disabled = true;
+        this.msg.textContent = '素材のフォルダは、本体のある Mac の studio で変えます';
+      }
     } catch (e) {
       this.body.replaceChildren();
       this.msg.textContent = `読めませんでした（serve が古いときは movie-editer を更新してください）：${String(e)}`;
@@ -92,6 +99,10 @@ export class FolderSettingsView {
     if (!inTauri() || !arg) return;
     const st = await serviceStatus().catch(() => null);
     const busy = !!st?.api?.jobs?.running || (st?.api?.jobs?.queued ?? 0) > 0;
+    if (busy && connectOnly(loadSettings())) {
+      await domDialogs.warn('設定', '処理中・待ちの依頼があります。終わってから変えてください。');
+      return;
+    }
     if (busy && !(await domDialogs.confirm('設定', '処理中・待ちの依頼があります。設定を変えると serve を起動し直すので止まります。変えますか？', '変える'))) return;
     for (const b of this.el.querySelectorAll('button')) b.disabled = true;
     this.msg.textContent = '設定を書き換えています…';

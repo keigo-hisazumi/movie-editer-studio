@@ -4,7 +4,8 @@
 //! - 常駐（service.rs・tray）：メニューバーに常駐し、movie-editer のフォルダの `.venv` の python で `-m shorts serve --watch` を
 //!   動かし続ける（`set_service`・`service_status`・`restart_serve`・`serve_log`）。画面を閉じても serve は止めず、
 //!   止めるのはメニューバーの「終了」か ⌘Q（`quit_app`）。ログイン時に画面を出さずに起動する（`--hidden`、tauri-plugin-autostart）。
-//!   常駐している間は Mac をスリープさせない（power.rs）。依頼が終わったら通知を出す
+//!   常駐している間は Mac をスリープさせない（power.rs）。依頼が終わったら通知を出す。
+//!   「つなぐだけ」にすると serve を起動せず、別に動いている本体（同じ Mac に常駐させたもの・ほかの Mac）を見張るだけになる
 //! - 起動時の確かめと「準備」（setup.rs）：起動のたびに素早く確かめ（`shorts doctor --quick`）、必須が足りなければ serve を起動せずに
 //!   「準備」の画面を出す（`env_check`・`env_last`・`run_fix`・`open_external`）。起動の少し後と 1 日 1 回、裏で詳しく確かめ
 //!   （Firestore・git fetch）、movie-editer などに更新があればメニューバーと通知で知らせる
@@ -35,9 +36,11 @@ use tauri_plugin_notification::NotificationExt;
 
 use power::KeepAwake;
 use selfcheck::SelfCheck;
-use service::{Service, ServiceConfig, Status};
+use service::{Service, ServiceConfig, ServiceView, Status};
 
 pub const APP_NAME: &str = "movie-editer studio";
+/// この Mac に常駐させた本体の記録（movie-editer の shorts/launchd.py）
+const BODY_LOG: &str = "~/Library/Logs/movie-editer/serve.log";
 
 #[derive(Serialize)]
 struct HttpResponse {
@@ -140,8 +143,8 @@ impl Env {
 /// 確かめて覚え、準備ができていなければ serve を起動させない。メニューバー・画面に知らせる
 fn check_env(app: &AppHandle, quick: bool) -> Value {
     let svc = app.state::<Svc>();
-    let repo = svc.config().repo;
-    let mut res = setup::check(&repo, quick);
+    let cfg = svc.config();
+    let mut res = if cfg.connect { setup::check_connect(&cfg.repo, &cfg.target(), cfg.body_here(), quick) } else { setup::check(&cfg.repo, quick) };
     // studio 自身の更新：詳しい確かめのときだけ latest.json を読む（素早い確かめは前の結果）
     let app_item = if quick { appupdate::last(app) } else { Some(appupdate::check(app)) };
     if let (Some(it), Some(items)) = (app_item, res.get_mut("items").and_then(Value::as_array_mut)) {
@@ -207,7 +210,11 @@ async fn run_fix(app: AppHandle, kind: String, arg: String, extra: Vec<String>) 
         }
         // 新しいコード・仮想環境にしたら serve を起動し直す
         if kind == "setup" && matches!(arg.as_str(), "venv" | "update" | "voice" | "config") {
-            svc.restart();
+            if svc.config().connect {
+                svc.restart_body().map_err(|e| format!("変えましたが、本体を起動し直せませんでした（起動し直すと反映されます）：{e}"))?;
+            } else {
+                svc.restart();
+            }
         }
         Ok(())
     })
@@ -236,18 +243,38 @@ fn show_prepare(app: &AppHandle) {
     let _ = app.emit_to("main", "studio://open-prepare", ());
 }
 
-/// movie-editer のフォルダとポートを決める（保存して、serve を起動し直す）。repo が空なら serve を起動しない
+/// 使う serve を決める（保存して、変わっていれば見張り直す）。connect なら起動せずに url の本体につなぐだけ。
+/// connect でなければ repo の serve を port で起動する（repo が空なら起動しない）
 #[tauri::command]
-fn set_service(svc: State<'_, Svc>, repo: String, port: u16) -> Result<ServiceConfig, String> {
-    svc.update_config(|c| {
+fn set_service(app: AppHandle, svc: State<'_, Svc>, repo: String, port: u16, connect: bool, url: String) -> Result<ServiceView, String> {
+    let c = svc.update_config(|c| {
         c.repo = repo;
         c.port = port;
-    })
+        c.connect = connect;
+        c.url = if connect { url } else { String::new() };
+    })?;
+    apply_mode(&app, &c);
+    Ok(c.into())
+}
+
+/// 本体を起動し直すための合言葉を覚える（空なら忘れる）
+#[tauri::command]
+fn set_update_key(svc: State<'_, Svc>, key: String) -> Result<ServiceView, String> {
+    svc.update_config(|c| c.update_key = key.trim().to_string()).map(Into::into)
+}
+
+/// スリープさせないか・メニューの使える項目を、設定に合わせる
+fn apply_mode(app: &AppHandle, c: &ServiceConfig) {
+    app.state::<KeepAwake>().set(c.keep_awake());
+    if let Some(t) = app.try_state::<Tray>() {
+        let _ = t.awake.set_enabled(!c.connect);
+        let _ = t.log.set_enabled(!c.connect || c.body_here());
+    }
 }
 
 #[tauri::command]
-fn service_config(svc: State<'_, Svc>) -> ServiceConfig {
-    svc.config()
+fn service_config(svc: State<'_, Svc>) -> ServiceView {
+    svc.config().into()
 }
 
 #[tauri::command]
@@ -255,9 +282,15 @@ fn service_status(svc: State<'_, Svc>) -> Status {
     svc.status()
 }
 
+/// serve を起動し直す（つなぐだけのときは本体の API に頼む。できなければその理由）
 #[tauri::command]
-fn restart_serve(svc: State<'_, Svc>) {
-    svc.restart();
+async fn restart_serve(app: AppHandle) -> Result<(), String> {
+    let svc = Arc::clone(app.state::<Svc>().inner());
+    if !svc.config().connect {
+        svc.restart();
+        return Ok(());
+    }
+    tauri::async_runtime::spawn_blocking(move || svc.restart_body()).await.map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -280,7 +313,8 @@ fn quit_app(app: AppHandle) {
 /// 終わらせてよいか聞き（依頼の処理中だけ）、よければ serve を止めて終わる
 fn confirm_quit(app: &AppHandle) {
     let svc = app.state::<Svc>();
-    if svc.status().busy() {
+    // つなぐだけなら、アプリを終わらせても本体は動き続ける
+    if !svc.config().connect && svc.status().busy() {
         let ok = app
             .dialog()
             .message("処理中・待ちの依頼があります。終了すると止まります（serve が止まるため）。終了しますか？")
@@ -346,6 +380,27 @@ struct Tray {
     update: MenuItem<Wry>,
     autostart: CheckMenuItem<Wry>,
     awake: CheckMenuItem<Wry>,
+    log: MenuItem<Wry>,
+}
+
+/// つなぐ本体の様子の 1 行（マシンの名前と、本体が外付けのドライブを待っているなどの理由）
+fn body_text(s: &Status) -> String {
+    let api = s.api.as_ref();
+    let host = api.and_then(|a| a.get("host")).and_then(Value::as_str).filter(|h| !h.is_empty());
+    let head = match host {
+        Some(h) => format!("本体：{h} につながっています"),
+        None => "本体：つながっています".to_string(),
+    };
+    let storage = api.and_then(|a| a.get("storage"));
+    let missing: Vec<&str> = storage.and_then(|v| v.get("missing")).and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).collect()).unwrap_or_default();
+    let error = storage.and_then(|v| v.get("error")).and_then(Value::as_str).unwrap_or("");
+    if !missing.is_empty() {
+        format!("{head}（外付けのドライブ「{}」を待っています）", missing.join("・"))
+    } else if !error.is_empty() {
+        format!("{head}（外付けのドライブを読めません）")
+    } else {
+        head
+    }
 }
 
 /// 状態からメニューバーの文（serve の行・ビューアの依頼の行・処理中の行・アイコンの横の短い文）
@@ -357,6 +412,8 @@ fn tray_texts(s: &Status) -> (String, String, String, Option<String>) {
         "setup" => "serve：準備が終わっていません".to_string(),
         "waiting" => format!("serve：{}", s.message),
         "stopped" => "serve：止まっています（エラー）".to_string(),
+        "connected" => body_text(s),
+        "disconnected" => "本体：つながりません".to_string(),
         _ => "serve：movie-editer のフォルダが未設定".to_string(),
     };
     let api = s.api.as_ref();
@@ -393,6 +450,8 @@ fn tray_texts(s: &Status) -> (String, String, String, Option<String>) {
     };
     let title = if s.mode == "stopped" {
         Some("停止".to_string())
+    } else if s.mode == "disconnected" {
+        Some("未接続".to_string())
     } else if s.outdated() {
         Some("要再起動".to_string())
     } else if running.is_some() {
@@ -436,8 +495,9 @@ fn build_tray(app: &AppHandle) -> tauri::Result<Tray> {
     let log = MenuItem::with_id(app, "log", "serve の記録を開く", true, None::<&str>)?;
     let on_login = app.autolaunch().is_enabled().unwrap_or(false);
     let autostart = CheckMenuItem::with_id(app, "autostart", "ログイン時に起動する", true, on_login, None::<&str>)?;
-    let keep = app.state::<Svc>().config().prevent_sleep;
-    let awake = CheckMenuItem::with_id(app, "awake", "Mac をスリープさせない（画面は消える）", true, keep, None::<&str>)?;
+    let cfg = app.state::<Svc>().config();
+    let awake = CheckMenuItem::with_id(app, "awake", "Mac をスリープさせない（画面は消える）", !cfg.connect, cfg.prevent_sleep, None::<&str>)?;
+    log.set_enabled(!cfg.connect || cfg.body_here())?;
     let quit = MenuItem::with_id(app, "quit", "終了", true, None::<&str>)?;
     let sep = || PredefinedMenuItem::separator(app);
     let menu = Menu::with_items(app, &[&serve, &watch, &job, &sep()?, &open, &prepare, &update, &restart, &log, &sep()?, &autostart, &awake, &sep()?, &quit])?;
@@ -453,6 +513,13 @@ fn build_tray(app: &AppHandle) -> tauri::Result<Tray> {
                 let app = app.clone();
                 std::thread::spawn(move || {
                     let svc = app.state::<Svc>();
+                    if svc.config().connect {
+                        // 処理中かは本体が確かめる
+                        if let Err(e) = svc.restart_body() {
+                            app.dialog().message(e).title("本体を起動し直せませんでした").blocking_show();
+                        }
+                        return;
+                    }
                     if svc.status().busy()
                         && !app
                             .dialog()
@@ -467,7 +534,7 @@ fn build_tray(app: &AppHandle) -> tauri::Result<Tray> {
                 });
             }
             "log" => {
-                let p = serve_log_path(app);
+                let p = if app.state::<Svc>().config().connect { serve::expand_home(BODY_LOG) } else { serve_log_path(app) };
                 if cfg!(target_os = "macos") {
                     let _ = std::process::Command::new("open").arg("-a").arg("Console").arg(&p).spawn();
                 }
@@ -483,7 +550,7 @@ fn build_tray(app: &AppHandle) -> tauri::Result<Tray> {
             "awake" => {
                 let svc = app.state::<Svc>();
                 if let Ok(c) = svc.update_config(|c| c.prevent_sleep = !c.prevent_sleep) {
-                    app.state::<KeepAwake>().set(c.prevent_sleep);
+                    app.state::<KeepAwake>().set(c.keep_awake());
                     if let Some(t) = app.try_state::<Tray>() {
                         let _ = t.awake.set_checked(c.prevent_sleep);
                     }
@@ -493,7 +560,7 @@ fn build_tray(app: &AppHandle) -> tauri::Result<Tray> {
             _ => {}
         })
         .build(app)?;
-    Ok(Tray { icon, serve, watch, job, update, autostart, awake })
+    Ok(Tray { icon, serve, watch, job, update, autostart, awake, log })
 }
 
 /// 思わぬエラーを書く記録の場所
@@ -588,7 +655,7 @@ pub fn run() {
                 let _ = h.autolaunch().enable();
                 let _ = svc.update_config(|c| c.autostart_initialized = true);
             }
-            h.state::<KeepAwake>().set(svc.config().prevent_sleep);
+            h.state::<KeepAwake>().set(svc.config().keep_awake());
             match build_tray(&h) {
                 Ok(t) => {
                     app.manage(t);
@@ -636,6 +703,7 @@ pub fn run() {
             http_request,
             http_bytes,
             set_service,
+            set_update_key,
             service_config,
             service_status,
             restart_serve,
@@ -675,7 +743,21 @@ pub fn run() {
 
 #[cfg(test)]
 mod tests {
-    use super::{civil_from_days, error_text};
+    use super::{body_text, civil_from_days, error_text, tray_texts, Status};
+    use serde_json::json;
+
+    #[test]
+    fn tray_of_connected_body() {
+        let s = |mode: &str, api: serde_json::Value| Status { mode: mode.into(), message: String::new(), api: Some(api) };
+        assert_eq!(body_text(&s("connected", json!({}))), "本体：つながっています"); // 前の serve
+        let ok = s("connected", json!({"host": "mac-mini", "storage": {"ok": true, "missing": [], "error": ""}}));
+        assert_eq!(tray_texts(&ok).0, "本体：mac-mini につながっています");
+        assert_eq!(tray_texts(&ok).3, None);
+        let wait = s("connected", json!({"host": "mac-mini", "storage": {"ok": false, "missing": ["RAID"], "error": ""}}));
+        assert!(body_text(&wait).contains("「RAID」"));
+        let off = Status { mode: "disconnected".into(), ..Default::default() };
+        assert_eq!((tray_texts(&off).0.as_str(), tray_texts(&off).3.as_deref()), ("本体：つながりません", Some("未接続")));
+    }
 
     #[test]
     fn error_text_reads_serve_error() {

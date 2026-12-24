@@ -57,6 +57,7 @@ class App {
 
   private async leavePrepare(): Promise<void> {
     this.prepare.el.hidden = true;
+    this.home.syncSettings(); // 「別の Mac の本体につなぐ」で変わっていることがある
     this.showHome();
     this.home.showEnv(await envLast().catch(() => null));
     await this.home.reload();

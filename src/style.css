@@ -148,6 +148,10 @@ input {
   gap: 6px;
 }
 
+.vw .settings [hidden] {
+  display: none;
+}
+
 .vw .play-settings {
   margin-top: 10px;
 }
@@ -682,6 +686,23 @@ table.caps {
 .prepare .actions {
   display: flex;
   gap: 8px;
+}
+
+.prepare .connect {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  font-size: 13px;
+}
+
+.prepare .connect[hidden] {
+  display: none;
+}
+
+.prepare .connect input {
+  flex: 1;
+  min-width: 220px;
 }
 
 .prepare .items {

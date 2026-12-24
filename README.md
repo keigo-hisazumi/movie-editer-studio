@@ -10,6 +10,14 @@ movie-editer の AI が作ったカットと字幕を人がフレーム単位で
   - 常駐している間は Mac をスリープさせない（画面は消える。メニューの「Mac をスリープさせない」で切り替え）。外出先からビューアで頼んだ依頼も受け取れる
   - 依頼（トピック・カット・学習など）が終わったら通知を出す
   - 元動画・出力のある外付けのドライブ（`/Volumes/…`）がまだつながっていなければ、つながるまで待ってから serve を起動する（5 分たってもつながらなければ知らせる）
+- **本体を別に動かし、つなぐだけにもできる**（「設定」の「本体（serve）」で「つなぐだけ」を選ぶ。ほかの Mac の URL ならいつもこれになる）
+  - 本体（movie-editer の serve）は、1 台の Mac に `shorts setup service` で常駐させる。studio は起動せず、その様子（つながっているか・どの Mac か・外付けのドライブを待っているか・処理中の依頼）を見る
+  - studio を終了・更新しても本体は止まらない。この Mac のスリープも止めない
+  - つながらなくなったらメニューバーに「未接続」と出し、つながったら一覧を読み直す
+  - ほかの Mac の本体なら、依頼が終わった通知はこの Mac にも出す（本体の通知は本体の Mac にしか出ないため）。同じ Mac の本体なら、本体の通知に任せる
+  - 「serve を再起動」は、合言葉を付けて本体に頼む（依頼の処理中は断られる）。同じ Mac の本体なら合言葉（`~/.config/shorts/update-key`）をアプリが読む。ほかの Mac の本体なら「設定」の「合言葉」に入れる（アプリの設定フォルダの `service.json` に、自分だけが読める形で置く）
+  - 本体とデータの形の版が合わなければ、どちらを更新すればよいかを出す
+  - 素材のフォルダを変える・作ったショートを Premiere で開くのは、本体のある Mac でする
 - **起動のたびに環境を確かめ、足りないものは「準備」の画面で直す**（Mac）
   - studio 自身が Homebrew・git・Python 3.12・Node.js・movie-editer のフォルダを、movie-editer があればその `shorts doctor --json` を確かめる
   - 必須が足りなければ serve を起動せず「準備」の画面を出す（ログイン時の起動でも）。項目ごとのボタンで直す：Homebrew で入れる・movie-editer を `~/Developer/movie-editer` に入れる・`shorts setup <項目>`・フォルダやファイルを選ぶ・手でやること（Homebrew の導入・GitHub と Claude Code のログイン・フルディスクアクセスなど）のやり方
@@ -45,7 +53,9 @@ GitHub の Releases の「[最新版](https://github.com/keigo-hisazumi/movie-ed
 2. アプリを開き、つなぐ serve を設定する
    - 新しい Mac：アプリを `/Applications` に入れて開くと「準備」の画面が出る。上から順に直す（「足りないものをすべて直す」で自動で直せるものをまとめて直す）
    - Mac（movie-editer と同じ PC）：「movie-editer のフォルダ」を選ぶ。アプリが serve を起動して見張り続ける（ターミナルで起動した serve が動いていればそれを使う）。serve の出力は `~/Library/Logs/movie-editer studio/serve.log`（メニューの「serve の記録を開く」）
-   - 別の Mac：movie-editer のある Mac で `.venv/bin/python -m shorts serve --lan` を起動し、そのとき出る URL（例 `http://<名前>.local:8765`）を「serve の URL」に入れる
+   - Mac に本体を常駐させるとき：メニューの「終了」で studio を終わらせてから、movie-editer のフォルダで `.venv/bin/python -m shorts setup service` を実行する。studio を開き、「設定」の「本体（serve）」を「つなぐだけ」にして「つなぐ」を押す（URL は `http://127.0.0.1:8765` のまま）
+   - 別の Mac：本体を常駐させた Mac の URL（例 `http://<名前>.local:8765`。`setup service` の終わりに出る）を、「準備」の画面の「つなぐ」か「設定」の「serve の URL」に入れる。movie-editer・Homebrew などは要らない。初めてのとき、macOS がローカルネットワークを使う許可を聞く
+   - studio が本体を動かす形に戻すとき：`shorts setup service --remove` で常駐を外し、「設定」の「本体（serve）」を「この Mac の studio が動かす」にする
 3. トピックをダブルクリックで開いて直し、保存する（`topic_XX/edit.json` の新しい版になる。前の版は `topic_XX/edits/` に残る。ほかで保存されていたら保存せずに知らせる）
 4. 直し終わったら「ショートを作る」を押す（movie-editer の `shorts short <動画パス> <トピックID>` と同じ。効果音・画像を Claude Code に決めてもらうときは serve の依頼になり、終わるのを待つ。Premiere を開き、movie-editer-premiere のパネルを入れておく）
 
@@ -128,11 +138,12 @@ src/
 src-tauri/
   src/lib.rs         serve への HTTP・メニューバー・画面を隠す・終わる・通知・記録・self-check の入口
   src/serve.rs       serve の起動と停止・出力の記録（serve.log）
-  src/service.rs     常駐：serve の見張り（落ちたら起動し直す・/api/status・依頼が終わったか）と設定（service.json）
+  src/service.rs     常駐：serve の見張り（落ちたら起動し直す・/api/status・依頼が終わったか）と設定（service.json）。つなぐだけのときは本体を見るだけ
   src/power.rs       常駐している間 Mac をスリープさせない（IOPMAssertion）
   src/setup.rs       起動時の確かめ（Homebrew など・shorts doctor）と直し（brew・clone・shorts setup）・外付けのドライブ待ち
   src/selfcheck.rs   self-check の HTTP サーバー（Range 対応）
   tauri.conf.json    アプリの設定（ウィンドウ・CSP・書き出し）
+  Info.plist         書き出すときに足す Mac の設定（ローカルネットワークを使う理由・LAN の中の http）
 tests/               画面のテスト（serve と再生は偽物に差し替える）
 tests/data/          self-check で再生する動画
 ```
