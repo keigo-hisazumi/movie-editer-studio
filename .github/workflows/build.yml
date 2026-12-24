@@ -1,5 +1,8 @@
 # アプリの書き出し：Mac（Apple シリコン）の .app を Tauri で作り、Actions の成果物（Artifacts）に置く
 # （Windows は使わないので書き出さない）
+# PR では書き出さない（Mac の待ち時間を減らすため。画面・Rust の Lint・テストは ci.yml が PR でも動かす）。
+# 例外として、この workflow 自身を変える PR だけは書き出して確かめる。
+# PR のブランチで書き出したいときは、Actions の「Build」から「Run workflow」でブランチを選んで動かす。
 # main への push（マージ）のときは、GitHub の Releases の「最新版」（タグ latest）にも置き直す。
 # ダウンロードの URL はいつも同じ（README の「入れ方」）：
 #   https://github.com/<owner>/<repo>/releases/download/latest/movie-editer-studio-mac.zip
@@ -15,6 +18,8 @@ name: Build
 on:
   pull_request:
     types: [opened, synchronize, reopened]
+    paths:
+      - ".github/workflows/build.yml"
   push:
     branches: [main]
   workflow_dispatch:
