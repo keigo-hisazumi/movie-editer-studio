@@ -1,7 +1,7 @@
 //! 書き出したアプリの確かめ（CI と、動画が出ないときの切り分け）。
 //!
 //! ```text
-//! "movie-editer studio" --self-check [動画のファイル]
+//! "ME Studio" --self-check [動画のファイル]
 //! ```
 //!
 //! 動画のファイルを渡すと、serve と同じく Range にも答える小さな HTTP サーバーで渡し、画面（src/selfcheck.ts）が

@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "movie-editer studio",
+  "productName": "ME Studio",
   "version": "0.2.0",
   "identifier": "io.github.keigo-hisazumi.movie-editer-studio",
   "build": {
@@ -13,7 +13,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "movie-editer studio",
+        "title": "ME Studio",
         "width": 1360,
         "height": 900,
         "minWidth": 900,

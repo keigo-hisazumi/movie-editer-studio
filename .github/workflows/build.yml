@@ -73,17 +73,17 @@ jobs:
         shell: bash
         run: |
           mkdir -p out
-          cp -R "src-tauri/target/release/bundle/macos/movie-editer studio.app" out/
+          cp -R "src-tauri/target/release/bundle/macos/ME Studio.app" out/
       - name: 書き出したアプリの確かめ
         timeout-minutes: 5
         run: |
-          exe=$(find "out/movie-editer studio.app/Contents/MacOS" -type f -perm -u+x | head -1)
+          exe=$(find "out/ME Studio.app/Contents/MacOS" -type f -perm -u+x | head -1)
           code=0
           "$exe" --self-check tests/data/sample.mp4 || code=$?
           cat self-check.log
           exit "$code"
       - name: まとめる
-        run: ditto -c -k --keepParent "out/movie-editer studio.app" movie-editer-studio-mac.zip
+        run: ditto -c -k --keepParent "out/ME Studio.app" movie-editer-studio-mac.zip
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           # 自分で作った zip をそのまま置く（もう一度 zip に包まない。ダウンロードして1回展開すればアプリが出る）
@@ -113,7 +113,7 @@ jobs:
           fi
           short="${GITHUB_SHA:0:7}"
           # studio 自身の更新：更新ファイルを置いてから latest.json を置き直す（順番を逆にすると、まだ無いファイルを指す）
-          app="src-tauri/target/release/bundle/macos/movie-editer studio.app.tar.gz"
+          app="src-tauri/target/release/bundle/macos/ME Studio.app.tar.gz"
           if [ -f "$app" ] && [ -f "$app.sig" ]; then
             cp "$app" movie-editer-studio-mac.app.tar.gz
             gh release upload latest movie-editer-studio-mac.app.tar.gz --clobber

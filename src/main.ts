@@ -14,7 +14,7 @@ import { domDialogs } from './ui/dialogs';
 import { Home } from './ui/home';
 import { Prepare } from './ui/prepare';
 
-const APP = 'movie-editer studio';
+const APP = 'ME Studio';
 
 /** 思わぬエラーを記録に書き、画面に出す */
 async function report(title: string, e: unknown): Promise<void> {

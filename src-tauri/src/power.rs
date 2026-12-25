@@ -69,7 +69,7 @@ impl KeepAwake {
         #[cfg(target_os = "macos")]
         {
             if on && id.is_none() {
-                *id = mac::create("movie-editer studio：ビューアの依頼を受け取れるようにする");
+                *id = mac::create("ME Studio：ビューアの依頼を受け取れるようにする");
             } else if !on {
                 if let Some(x) = id.take() {
                     mac::release(x);
