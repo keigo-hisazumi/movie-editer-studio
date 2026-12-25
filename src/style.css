@@ -130,8 +130,36 @@ input {
   accent-color: var(--accent);
 }
 
+/* 設定の画面（上の「設定」で一覧と入れ替える） */
 .vw .conn {
-  margin: 0 0 8px;
+  margin: 4px 0 16px;
+}
+
+.vw .conn[hidden] {
+  display: none;
+}
+
+.vw .conn-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 720px;
+  margin: 0 0 12px;
+}
+
+.vw .conn-head h2 {
+  margin: 0;
+  font-size: 18px;
+}
+
+.vw .conn-head .grow {
+  flex: 1;
+}
+
+/* 設定の画面を開いているとき、上の「設定」を押したままに見せる */
+.vw header .user button.on {
+  background: var(--chip);
+  border-color: var(--accent);
 }
 
 .vw .settings {

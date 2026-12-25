@@ -5,6 +5,8 @@
  *   止めない。すでに動いている serve があれば、それを使う）か、つなぐだけ（この Mac に常駐させた本体・ほかの Mac の本体）
  * - serve の URL（既定 http://127.0.0.1:8765）・movie-editer のフォルダ・本体を起動し直すための合言葉
  * - 常駐の様子（serve・ビューアの依頼・処理中の依頼・movie-editer を新しくした後の再起動）
+ * 設定（本体・serve の URL・フォルダ・合言葉・再生・素材のフォルダ）は、上の「設定」で開く専用の画面に出す（一覧と入れ替える。
+ * 「一覧へ」か Esc で戻る）
  */
 import { domDialogs } from './dialogs';
 import { open as openDialog } from '@tauri-apps/plugin-dialog';
@@ -22,6 +24,8 @@ export interface HomeHost {
   openTopic(name: string, topic: number): void;
   /** 「準備」の画面を開く */
   openPrepare(): void;
+  /** 設定の画面を開いた・閉じた（窓の題を変える） */
+  settingsShown?(open: boolean): void;
 }
 
 /** 起動時の確かめの結果から、一覧の上に出す知らせ（無ければ null） */
@@ -142,7 +146,8 @@ export class Home {
   private failed = false;
   private readonly status: HTMLElement;
   private readonly service: HTMLElement;
-  private readonly conn: HTMLDetailsElement;
+  /** 設定の画面（開いている間は一覧を隠す） */
+  private readonly conn: HTMLElement;
   private readonly folders: FolderSettingsView;
   readonly pages: Pages;
 
@@ -156,7 +161,8 @@ export class Home {
         <button type="button" class="open-prepare" title="Homebrew・Python・movie-editer・設定・更新を確かめて直す">準備</button>
         <button type="button" class="toggle-conn">設定</button></span></header>
       <main>
-        <details class="conn"><summary class="muted small">設定</summary>
+        <section class="conn" hidden>
+        <div class="conn-head"><h2>設定</h2><span class="grow"></span><button type="button" class="close-conn">一覧へ</button></div>
         <form class="settings">
           <label for="set-mode">本体（serve）</label>
           <div class="row"><select id="set-mode" name="mode">
@@ -178,7 +184,7 @@ export class Home {
           </select><span class="muted small">微調整の画面を開き直すと切り替わります</span></div>
           <label for="set-scrub">つまみの音</label>
           <div class="row"><label class="check"><input type="checkbox" id="set-scrub" name="scrub"> 再生位置を動かしたときに音を鳴らす（微調整の画面では Shift+S でも切り替え）</label></div>
-        </div></details>
+        </div></section>
         <div class="notice" hidden><span class="text"></span><button type="button" class="small open-prepare">準備を開く</button></div>
         <div class="status"></div>
         <div class="service"><span class="line"></span><button type="button" class="small restart" hidden>serve を再起動</button></div>
@@ -192,7 +198,7 @@ export class Home {
     this.service = this.el.querySelector('.service')!;
     this.conn = this.el.querySelector('.conn')!;
     // 素材のフォルダ（serve の設定。変えると serve を起動し直す）
-    this.folders = new FolderSettingsView(() => this.host.api, () => this.reload());
+    this.folders = new FolderSettingsView(() => this.host.api, async () => void (await this.reload()));
     this.conn.append(this.folders.el);
     this.pages = new Pages(this.host);
     this.el.querySelector('.crumb-box')!.replaceWith(this.pages.crumb);
@@ -219,16 +225,22 @@ export class Home {
     player.addEventListener('change', () => savePlayerKind(player.value === 'video' ? 'video' : 'webcodecs'));
     scrub.addEventListener('change', () => saveScrubAudio(scrub.checked));
     // 設定を開くたびに読み直す（微調整の画面の Shift+S で変わっていることがある）
-    this.conn.addEventListener('toggle', () => {
-      if (!this.conn.open) return;
+    this.onOpenSettings = () => {
       player.value = loadPlayerKind();
       scrub.checked = loadScrubAudio();
       if (this.host.api) void this.folders.load();
       void this.showKey();
-    });
+    };
     this.service.querySelector('.restart')!.addEventListener('click', () => void this.restart());
     for (const b of this.el.querySelectorAll('.open-prepare')) b.addEventListener('click', () => this.host.openPrepare());
-    this.el.querySelector('.toggle-conn')!.addEventListener('click', () => (this.conn.open = !this.conn.open));
+    this.el.querySelector('.toggle-conn')!.addEventListener('click', () => (this.settingsOpen ? this.closeSettings() : this.openSettings()));
+    this.el.querySelector('.close-conn')!.addEventListener('click', () => this.closeSettings());
+    // Esc で一覧に戻る（確かめのダイアログが開いているときは、ダイアログが Esc を受け取って先に止める）
+    document.addEventListener('keydown', (e) => {
+      if (e.key !== 'Escape' || e.defaultPrevented || e.isComposing || this.el.hidden || !this.settingsOpen) return;
+      e.preventDefault();
+      this.closeSettings();
+    });
     if (inTauri()) {
       // 常駐の様子が変わるたびにアプリが知らせる。前に保存したフォルダは常駐の設定にもある
       void listen<ServiceStatus>('studio://status', (e) => this.showService(e.payload));
@@ -240,9 +252,44 @@ export class Home {
     }
     form.addEventListener('submit', (e) => {
       e.preventDefault();
-      void this.reload();
+      // つながったら一覧に戻る（つながらなければ設定の画面のまま理由を出す）
+      void this.reload().then((ok) => {
+        if (ok) this.closeSettings();
+      });
     });
     form.querySelector('.pick')!.addEventListener('click', () => void this.pickRepo());
+  }
+
+  private onOpenSettings: () => void = () => undefined;
+
+  /** 設定の画面を開いているか */
+  get settingsOpen(): boolean {
+    return !this.conn.hidden;
+  }
+
+  /** 設定の画面にする（一覧・パンくずを隠す）。開くたびに、ほかの画面で変わったものを読み直す */
+  openSettings(): void {
+    if (this.settingsOpen) return;
+    this.setSettingsShown(true);
+    this.onOpenSettings();
+  }
+
+  /** 一覧に戻る */
+  closeSettings(): void {
+    if (this.settingsOpen) this.setSettingsShown(false);
+  }
+
+  private setSettingsShown(open: boolean): void {
+    this.conn.hidden = !open;
+    this.el.classList.toggle('settings-open', open);
+    this.pages.body.hidden = open;
+    this.pages.crumb.hidden = open;
+    this.pages.nav.hidden = open;
+    const b = this.el.querySelector<HTMLButtonElement>('.toggle-conn')!;
+    b.classList.toggle('on', open);
+    b.setAttribute('aria-pressed', String(open));
+    if (open) this.el.scrollTop = 0;
+    this.host.settingsShown?.(open);
   }
 
   /** 保存してある接続の設定を欄に出す（「準備」の画面で変わっていることがある） */
@@ -343,7 +390,7 @@ export class Home {
   }
 
   /** serve につないで、いまのページ（一覧・動画）を読み直す。waitSec は、つなぐだけのときに待つ秒数 */
-  async reload(waitSec?: number): Promise<void> {
+  async reload(waitSec?: number): Promise<boolean> {
     this.failed = false;
     const url = normalizeUrl(this.url.value);
     const connect = connectOnly({ serveUrl: url, connect: this.mode.value === 'connect' });
@@ -363,13 +410,14 @@ export class Home {
     if (err) {
       this.failed = connect;
       this.setStatus(esc(err), true);
-      this.conn.open = true;
+      this.openSettings();
       this.pages.stop();
       this.pages.body.replaceChildren();
-      return;
+      return false;
     }
     this.showService(await serviceStatus().catch(() => null));
     this.setStatus('');
     await this.pages.load();
+    return true;
   }
 }
