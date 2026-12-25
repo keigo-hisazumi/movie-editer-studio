@@ -225,7 +225,7 @@ export class CodecPlayer implements Player {
       fb.onLoaded = () => this.onLoaded?.();
       const note =
         `WebCodecs でデコードできなかったので、標準の再生に切り替えました（このトピックを開いている間）\n` +
-        `${e.message}・${tr?.codec ?? ''}・${f ? `${f.key ? 'key' : 'delta'} NAL ${f.nal}` : '入れる前'}（詳しくは記録 ~/Library/Logs/movie-editer studio.log）`;
+        `${e.message}・${tr?.codec ?? ''}・${f ? `${f.key ? 'key' : 'delta'} NAL ${f.nal}` : '入れる前'}（詳しくは記録 ~/Library/Logs/ME Studio.log）`;
       this.onMessage?.(note);
       setTimeout(() => this.onMessage?.(''), 15000);
       if (!wasPlaying) {

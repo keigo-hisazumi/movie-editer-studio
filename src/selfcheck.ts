@@ -1,7 +1,7 @@
 /**
  * 書き出したアプリの確かめ（CI と、動画が出ないときの切り分け）。
  *
- *     "movie-editer studio" --self-check [動画のファイル]
+ *     "ME Studio" --self-check [動画のファイル]
  *
  * edit.json の検査が動くかを見る。動画のファイルを渡すと、アプリの中の小さな HTTP サーバー（serve と同じく Range にも答える）
  * から WebView の <video> で実際に再生し、コマが出て再生位置が進むか・止めたまま飛べるかを見る。

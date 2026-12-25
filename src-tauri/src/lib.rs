@@ -9,7 +9,7 @@
 //! - 起動時の確かめと「準備」（setup.rs）：起動のたびに素早く確かめ（`shorts doctor --quick`）、必須が足りなければ serve を起動せずに
 //!   「準備」の画面を出す（`env_check`・`env_last`・`run_fix`・`open_external`）。起動の少し後と 1 日 1 回、裏で詳しく確かめ
 //!   （Firestore・git fetch）、movie-editer などに更新があればメニューバーと通知で知らせる
-//! - 思わぬエラーの記録（`write_log`）：Mac は ~/Library/Logs/movie-editer studio.log、Windows は AppData の中
+//! - 思わぬエラーの記録（`write_log`）：Mac は ~/Library/Logs/ME Studio.log、Windows は AppData の中
 //! - self-check（`--self-check [動画]`）：書き出したアプリで動画を再生できるかを CI で確かめる（`self_check_target`・`self_check_done`）
 
 mod appupdate;
@@ -38,7 +38,7 @@ use power::KeepAwake;
 use selfcheck::SelfCheck;
 use service::{Service, ServiceConfig, ServiceView, Status};
 
-pub const APP_NAME: &str = "movie-editer studio";
+pub const APP_NAME: &str = "ME Studio";
 /// この Mac に常駐させた本体の記録（movie-editer の shorts/launchd.py）
 const BODY_LOG: &str = "~/Library/Logs/movie-editer/serve.log";
 
@@ -361,7 +361,7 @@ fn hide_main(app: &AppHandle) {
     let _ = app.set_activation_policy(tauri::ActivationPolicy::Accessory);
 }
 
-/// serve の出力を書くファイル（Mac は ~/Library/Logs/movie-editer studio/serve.log）
+/// serve の出力を書くファイル（Mac は ~/Library/Logs/ME Studio/serve.log）
 fn serve_log_path(app: &AppHandle) -> PathBuf {
     if cfg!(target_os = "macos") {
         if let Some(home) = std::env::var_os("HOME") {
@@ -563,6 +563,27 @@ fn build_tray(app: &AppHandle) -> tauri::Result<Tray> {
     Ok(Tray { icon, serve, watch, job, update, autostart, awake, log })
 }
 
+/// 名前を「ME Studio」に変える前の名前。ログイン項目（~/Library/LaunchAgents/<名前>.plist）を移すのに使う
+const OLD_APP_NAME: &str = "movie-editer studio";
+
+/// ログイン時に起動する設定を、いまの名前とアプリの場所で書き直す（Mac だけ）
+///
+/// tauri-plugin-autostart は `~/Library/LaunchAgents/<アプリの名前>.plist` に、起動するファイルの場所を書く。
+/// - 前の名前の plist があれば（オンだった）、消して新しい名前で作り直す。残すと、メニューの「ログイン時に起動する」が
+///   オフに見えるのに前の plist で起動し続け、オンにすると 2 つになる
+/// - オンなら毎回書き直す。Finder でアプリの名前を変えたり場所を移したりしても、次の起動から新しい場所で起動する
+fn refresh_login_item(app: &AppHandle) {
+    let Some(home) = std::env::var_os("HOME") else { return };
+    let old = PathBuf::from(home).join("Library").join("LaunchAgents").join(format!("{OLD_APP_NAME}.plist"));
+    let al = app.autolaunch();
+    if old.exists() {
+        let _ = std::fs::remove_file(&old);
+        let _ = al.enable();
+    } else if al.is_enabled().unwrap_or(false) {
+        let _ = al.enable();
+    }
+}
+
 /// 思わぬエラーを書く記録の場所
 fn log_path(app: &AppHandle) -> PathBuf {
     let file = format!("{APP_NAME}.log");
@@ -654,6 +675,9 @@ pub fn run() {
             if cfg!(target_os = "macos") && !svc.config().autostart_initialized {
                 let _ = h.autolaunch().enable();
                 let _ = svc.update_config(|c| c.autostart_initialized = true);
+            }
+            if cfg!(target_os = "macos") {
+                refresh_login_item(&h);
             }
             h.state::<KeepAwake>().set(svc.config().keep_awake());
             match build_tray(&h) {

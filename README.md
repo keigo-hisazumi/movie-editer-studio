@@ -1,6 +1,6 @@
 # movie-editer-studio
 
-movie-editer の AI が作ったカットと字幕を人がフレーム単位で直し、Premiere のプロジェクトを作る依頼を出す Mac のアプリです。
+movie-editer の AI が作ったカットと字幕を人がフレーム単位で直し、Premiere のプロジェクトを作る依頼を出す Mac のアプリです。アプリの名前は「ME Studio」です（ビューアの「ME Viewer」に揃えた。前の名前は「movie-editer studio」。リポジトリ名とダウンロードのファイル名は前のまま）。
 
 ## 主な機能
 
@@ -47,12 +47,20 @@ GitHub の Releases の「[最新版](https://github.com/keigo-hisazumi/movie-ed
 
 一度入れた後（自動更新の入った版から）は、ダウンロードし直さなくても「準備」の画面の「更新する」で新しい版に上げられます。版は `tauri.conf.json` の「メジャー.マイナー」と書き出しの CI の実行番号（例 `0.2.123`）。更新ファイルは更新用の鍵で署名していて（公開鍵は `tauri.conf.json` の `plugins.updater.pubkey`、秘密鍵は GitHub の Secrets `TAURI_SIGNING_PRIVATE_KEY`・`TAURI_SIGNING_PRIVATE_KEY_PASSWORD`）、アプリは署名の合わないものを入れません。
 
+名前を「ME Studio」に変えたときのこと：
+
+- 「更新する」で上げると、アプリの中身は新しくなるが、`/Applications` のファイルの名前は前の「movie-editer studio」のまま（メニューバー・Dock・通知・ウィンドウの名前は「ME Studio」になる）。そのまま使ってよい。Finder で名前を変えてもよく、変えた後に一度開けば、ログイン時の起動も新しい場所に直る
+- ログイン時の起動は、起動のたびに `~/Library/LaunchAgents/ME Studio.plist` に書き直す。前の名前の `movie-editer studio.plist` があれば消して移す
+- 記録の場所は `~/Library/Logs/ME Studio.log`・`~/Library/Logs/ME Studio/serve.log` に変わる（前の記録は前の名前のフォルダに残る）
+- 設定（WebView の保存）とアプリの ID（`identifier`）は変えていないので、設定は残り、フルディスクアクセスなどの許可も名前を変えたことでは外れない
+- zip で入れ直すときは、前の「movie-editer studio」を終了してゴミ箱に入れてから入れる（2 つ入れると両方が常駐してしまう）
+
 ## 使い方
 
 1. movie-editer でトピックのカットを作る（`/cut`。波形も作られる）。アプリは元動画（`topic_XX/cut.json` の場所）をそのまま再生する
 2. アプリを開き、つなぐ serve を設定する
    - 新しい Mac：アプリを `/Applications` に入れて開くと「準備」の画面が出る。上から順に直す（「足りないものをすべて直す」で自動で直せるものをまとめて直す）
-   - Mac（movie-editer と同じ PC）：「movie-editer のフォルダ」を選ぶ。アプリが serve を起動して見張り続ける（ターミナルで起動した serve が動いていればそれを使う）。serve の出力は `~/Library/Logs/movie-editer studio/serve.log`（メニューの「serve の記録を開く」）
+   - Mac（movie-editer と同じ PC）：「movie-editer のフォルダ」を選ぶ。アプリが serve を起動して見張り続ける（ターミナルで起動した serve が動いていればそれを使う）。serve の出力は `~/Library/Logs/ME Studio/serve.log`（メニューの「serve の記録を開く」）
    - Mac に本体を常駐させるとき：メニューの「終了」で studio を終わらせてから、movie-editer のフォルダで `.venv/bin/python -m shorts setup service` を実行する。studio を開き、「設定」の「本体（serve）」を「つなぐだけ」にして「つなぐ」を押す（URL は `http://127.0.0.1:8765` のまま）
    - 別の Mac：本体を常駐させた Mac の URL（例 `http://<名前>.local:8765`。`setup service` の終わりに出る）を、「準備」の画面の「つなぐ」か「設定」の「serve の URL」に入れる。movie-editer・Homebrew などは要らない。初めてのとき、macOS がローカルネットワークを使う許可を聞く
    - studio が本体を動かす形に戻すとき：`shorts setup service --remove` で常駐を外し、「設定」の「本体（serve）」を「この Mac の studio が動かす」にする
@@ -72,10 +80,12 @@ GitHub の Releases の「[最新版](https://github.com/keigo-hisazumi/movie-ed
 - アプリだけで再生できるかは、ターミナルで次を実行すると確かめられる（結果はいまのフォルダの `self-check.log` にも書く）
 
   ```bash
-  "/Applications/movie-editer studio.app/Contents/MacOS/"* --self-check <動画>
+  "/Applications/ME Studio.app/Contents/MacOS/"* --self-check <動画>
   ```
 
-- 一覧からトピックを開けないなど思わぬエラーは、理由を画面に出し、記録にも書く（`~/Library/Logs/movie-editer studio.log`。画面に場所が出る）
+  （「更新する」で ME Studio に上げたアプリは `/Applications/movie-editer studio.app` のままなので、その名前で）
+
+- 一覧からトピックを開けないなど思わぬエラーは、理由を画面に出し、記録にも書く（`~/Library/Logs/ME Studio.log`。画面に場所が出る）
 
 ## 操作
 
