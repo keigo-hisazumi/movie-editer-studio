@@ -63,6 +63,11 @@ class App {
     await this.home.reload();
   }
 
+  /** ホームの設定の画面を開いた・閉じた */
+  settingsShown(open: boolean): void {
+    this.setTitle(open ? `設定 — ${APP}` : APP);
+  }
+
   private setTitle(t: string): void {
     document.title = t;
     if (inTauri()) void getCurrentWindow().setTitle(t).catch(() => undefined);
@@ -113,6 +118,7 @@ class App {
   async goHome(): Promise<void> {
     if (!(await this.confirmLeave())) return;
     this.closeEditor();
+    this.home.closeSettings();
     this.setTitle(APP);
     this.prepare.el.hidden = true;
     this.home.el.hidden = false;
@@ -121,6 +127,7 @@ class App {
 
   /** 一覧の画面にする（閉じた画面を次に開いたとき一覧から始まるように） */
   showHome(): void {
+    this.home.closeSettings();
     this.setTitle(APP);
     this.prepare.el.hidden = true;
     this.home.el.hidden = false;

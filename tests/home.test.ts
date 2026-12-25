@@ -21,10 +21,28 @@ test('設定：再生のやり方・つまみの音を選ぶとすぐ保存し�
 
   // 微調整の画面（Shift+S）で変わったものは、設定を開いたときに出し直す
   saveScrubAudio(true);
-  const conn = home.el.querySelector<HTMLDetailsElement>('.conn')!;
-  conn.open = true;
-  conn.dispatchEvent(new Event('toggle'));
+  home.el.querySelector<HTMLButtonElement>('.toggle-conn')!.click();
   expect(scrub.checked).toBe(true);
+});
+
+test('設定：上の「設定」で専用の画面を開き、「一覧へ」・Esc で一覧に戻る', () => {
+  const shown: boolean[] = [];
+  const home = new Home({ openPrepare: () => {}, settingsShown: (o: boolean) => shown.push(o) } as unknown as HomeHost);
+  document.body.append(home.el);
+  const conn = home.el.querySelector<HTMLElement>('.conn')!;
+  const list = home.pages.body;
+  expect([conn.hidden, list.hidden, home.settingsOpen]).toEqual([true, false, false]); // 初めは一覧
+
+  home.el.querySelector<HTMLButtonElement>('.toggle-conn')!.click();
+  expect([conn.hidden, list.hidden, home.pages.crumb.hidden]).toEqual([false, true, true]); // 一覧・パンくずと入れ替わる
+  home.el.querySelector<HTMLButtonElement>('.close-conn')!.click();
+  expect([conn.hidden, list.hidden, home.pages.crumb.hidden]).toEqual([true, false, false]);
+
+  home.openSettings();
+  document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+  expect(home.settingsOpen).toBe(false);
+  expect(shown).toEqual([true, false, true, false]);
+  home.el.remove();
 });
 
 test('設定：つなぐだけのとき、使う欄だけを出す', () => {
