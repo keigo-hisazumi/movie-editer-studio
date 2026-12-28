@@ -118,6 +118,8 @@ export class Editor {
   private readonly ui: {
     rev: HTMLElement;
     summary: HTMLElement;
+    summaryText: HTMLElement;
+    hookLine: HTMLElement;
     tc: HTMLElement;
     pos: HTMLElement;
     stats: HTMLElement;
@@ -165,9 +167,13 @@ export class Editor {
     const ui = {
       rev: h('span', { className: 'rev' }),
       summary: h('div', { className: 'summary' }),
+      summaryText: h('div'),
+      // 冒頭に置く一言：無いときも 1 行分を空けておく（付け外しで字幕の一覧が上下しないように）
+      hookLine: h('div', { className: 'hook-line' }),
       tc: h('span', { className: 'tc mono' }),
       pos: h('div', { className: 'pos' }),
-      stats: h('div', { className: 'play-stats mono', hidden: true }),
+      // 直前の再生の記録：まだ再生していなくても 1 行分を空けておく（出たときに動画が縮まないように）
+      stats: h('div', { className: 'play-stats mono' }),
       posSrc: h('span'),
       posOut: h('span'),
       play: button('▶︎ 再生', 'Space', () => this.toggle()),
@@ -192,6 +198,7 @@ export class Editor {
     this.shortMade = !!data.short;
     this.showShort();
     ui.pos.append(ui.posSrc, '　', ui.posOut);
+    ui.summary.append(ui.summaryText, ui.hookLine);
     const title = h('span', { className: 'title' }, h('b', { textContent: `${name} topic_${String(topic).padStart(2, '0')}` }), ` ${data.cut?.title ?? ''}`);
     const top = h(
       'header',
@@ -257,7 +264,6 @@ export class Editor {
     this.player.onStats = (s) => {
       this.ui.stats.textContent = statsLine(s);
       this.ui.stats.title = statsDetail(s);
-      this.ui.stats.hidden = false;
     };
     this.player.onResize = () => this.placeSub();
     if (typeof ResizeObserver !== 'undefined') new ResizeObserver(() => this.placeSub()).observe(ui.stage);
@@ -358,15 +364,14 @@ export class Editor {
     this.ui.rev.textContent = `版 ${this.base}${this.dirty ? '（未保存の変更あり）' : ''}`;
     this.ui.mode.textContent = this.mode === 'short' ? '表示：ショート' : '表示：元動画';
     const shown = this.captions.filter((c) => tl.keptFrames(k, c) > 0).length;
-    this.ui.summary.innerHTML =
+    this.ui.summaryText.innerHTML =
       `ショートの長さ <b>${(tl.totalFrames(k) / this.fps).toFixed(1)} 秒</b>（区間 ${k.length} 個）` +
       `　字幕 ${this.captions.length} 個（ショートに出るもの ${shown} 個）`;
     const head = tl.hookParts(k, this.hook);
-    if (head.length) {
-      const sec = head.reduce((n, x) => n + x.end - x.start, 0) / this.fps;
-      const hookLine = h('div', { className: 'hook-line' }, `冒頭に置く：「${this.hookText()}」（${sec.toFixed(1)} 秒）`);
-      this.ui.summary.append(hookLine);
-    }
+    const sec = head.reduce((n, x) => n + x.end - x.start, 0) / this.fps;
+    const hookLine = head.length ? `冒頭に置く：「${this.hookText()}」（${sec.toFixed(1)} 秒）` : '';
+    this.ui.hookLine.textContent = hookLine;
+    this.ui.hookLine.title = hookLine;
     this.timeline.setHook(this.hook);
     if (caps) this.fillCaps();
     this.updatePos();

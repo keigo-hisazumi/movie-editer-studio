@@ -386,6 +386,12 @@ input {
   text-overflow: ellipsis;
 }
 
+/* 中身が無いときも 1 行分の高さを取っておく（直前の再生・冒頭に置く一言が出ても、ほかが動かないように） */
+.play-stats:empty::before,
+.hook-line:empty::before {
+  content: '\00a0';
+}
+
 .summary b {
   color: var(--text);
 }
@@ -473,6 +479,10 @@ table.caps {
 
 .hook-line {
   color: #e8913a;
+  /* 長い一言で 2 行にならないように 1 行で切る（全文はマウスを乗せると出る） */
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .caps tr.cap-out .text {
