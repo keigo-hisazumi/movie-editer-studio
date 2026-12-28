@@ -1,0 +1,163 @@
+# Mac の割り当て失敗のやり直し：build.yml の Mac のジョブが、GitHub 側の Mac 不足で始まらずに失敗したときだけ、自動でやり直す
+#
+# 動き：build.yml と同じきっかけで Linux 側で一緒に始まり、Mac のジョブに runner が割り当てられるのを見張る。
+#   割り当てられたら      → すぐ終わる（ふだんはこれ）
+#   割り当てに失敗したら  → 5 分・15 分・30 分と間隔をあけて、Mac のジョブだけを最大 3 回やり直す
+#   3 回やり直しても失敗  → この workflow を失敗（赤）にして知らせる
+#
+# 割り当て失敗と判定するのは、次がすべてそろったときだけ（ビルドの失敗・手動の取り消し・新しい実行への置き換えは対象外）。
+#   - 実行全体の結論が failure（取り消し・置き換えは cancelled になる）
+#   - Mac のジョブの結論が cancelled で、runner もステップも無い
+#   - Mac のジョブに「The job was not acquired by Runner of type hosted」の注記がある
+#
+# 新しい push があると、concurrency でこの見張りも新しい方に入れ替わる（古いコミットをやり直して、新しい版を上書きしない）。
+# PR のコードは取り出さない・実行しない（checkout もしない）。fork からの PR では動かさない。
+# やり直した回数は、build.yml の実行の試行回数（run_attempt）と、この workflow の実行の要約に残る。
+# 「Run workflow」や「Re-run」で手で始めた build.yml は見張らない。
+
+name: Mac Runner Retry
+
+on:
+  # build.yml と同じ。PR では、build.yml かこの workflow を変えるときだけ
+  pull_request:
+    types: [opened, synchronize, reopened]
+    paths:
+      - ".github/workflows/build.yml"
+      - ".github/workflows/mac-runner-retry.yml"
+  push:
+    branches: [main]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  watch:
+    name: Mac の割り当てを見張る
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    # 割り当て待ち 約 15 分 × 4 回 ＋ 間隔 50 分に、余裕を足した時間
+    timeout-minutes: 150
+    permissions:
+      # Mac のジョブをやり直すため
+      actions: write
+      # ジョブの注記を読むため
+      checks: read
+      # PR が閉じられていないか確かめるため
+      pull-requests: read
+    steps:
+      - name: 割り当てを見張り、失敗していたらやり直す
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          BUILD_WORKFLOW: build.yml
+          EVENT: ${{ github.event_name }}
+          BRANCH: ${{ github.head_ref || github.ref_name }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          # 1 回目・2 回目・3 回目のやり直しの前に待つ時間（分）。個数がやり直しの上限になる
+          WAIT_MINUTES: "5 15 30"
+        run: |
+          read -r -a waits <<< "$WAIT_MINUTES"
+          retries=0
+
+          # GitHub の API を読む（一時的なエラーは少し待って読み直す）
+          api() {
+            local i out
+            for i in 1 2 3 4 5; do
+              if out=$(gh api "$@"); then
+                printf '%s\n' "$out"
+                return 0
+              fi
+              echo "API を読めませんでした（$i 回目）: $1" >&2
+              sleep 15
+            done
+            return 1
+          }
+          # 結果を注記と実行の要約に残して終わる
+          finish() { # finish <notice|warning|error> <終了コード> <文>
+            local text="$3（やり直し ${retries} 回）"
+            echo "::$1 title=Mac の割り当て::$text"
+            echo "$text：$run_url" >> "$GITHUB_STEP_SUMMARY"
+            exit "$2"
+          }
+          # 同じブランチの同じきっかけの実行（新しい順）
+          list_runs() {
+            api -X GET "repos/$REPO/actions/workflows/$BUILD_WORKFLOW/runs" -f branch="$BRANCH" -f event="$EVENT" -F per_page=20
+          }
+
+          # 同じコミットのビルドの実行を探す（始まる順番は決まっていないので、出てくるまで少し待つ）
+          run_id=""
+          run_url="https://github.com/$REPO/actions/workflows/$BUILD_WORKFLOW"
+          for _ in 1 2 3 4 5 6 7 8; do
+            run_id=$(list_runs | jq -r --arg sha "$HEAD_SHA" '[.workflow_runs[] | select(.head_sha == $sha)][0].id // empty')
+            if [ -n "$run_id" ]; then break; fi
+            sleep 15
+          done
+          if [ -z "$run_id" ]; then finish notice 0 "このコミットのビルドの実行が無いので、見張りません"; fi
+          run_url="https://github.com/$REPO/actions/runs/$run_id"
+          echo "見張る実行：$run_url"
+
+          attempt=1
+          while true; do
+            run=$(api "repos/$REPO/actions/runs/$run_id")
+            status=$(jq -r .status <<< "$run")
+            conclusion=$(jq -r '.conclusion // ""' <<< "$run")
+            current=$(jq -r .run_attempt <<< "$run")
+            # やり直しを頼んだ直後は、まだ前の試行が返ることがある
+            if [ "$current" -lt "$attempt" ]; then sleep 15; continue; fi
+            attempt=$current
+
+            # Mac のジョブのうち、runner がまだ割り当てられていないもの
+            jobs=$(api "repos/$REPO/actions/runs/$run_id/attempts/$attempt/jobs?per_page=100" \
+              | jq -c '[.jobs[] | select(any(.labels[]; startswith("macos")))]')
+            pending=$(jq -c '[.[] | select((.runner_id // 0) == 0 and (.steps | length) == 0)]' <<< "$jobs")
+            if [ "$jobs" != "[]" ] && [ "$pending" = "[]" ]; then
+              finish notice 0 "Mac が割り当てられました"
+            fi
+            if [ "$status" != "completed" ]; then sleep 30; continue; fi
+
+            # 終わった実行：割り当て失敗かどうかを確かめる
+            if [ "$conclusion" != "failure" ]; then
+              finish notice 0 "割り当て失敗ではないので、やり直しません（結論：$conclusion）"
+            fi
+            failed_job=""
+            for id in $(jq -r '.[] | select(.conclusion == "cancelled") | .id' <<< "$pending"); do
+              if api "repos/$REPO/check-runs/$id/annotations" \
+                | jq -e 'any(.[]; .message | contains("The job was not acquired by Runner of type hosted"))' > /dev/null; then
+                failed_job=$id
+                break
+              fi
+            done
+            if [ -z "$failed_job" ]; then
+              finish warning 0 "Mac のジョブが始まっていませんが、割り当て失敗の注記が無いので、やり直しません"
+            fi
+
+            if [ "$retries" -ge "${#waits[@]}" ]; then
+              finish error 1 "Mac が割り当てられないまま、やり直しの上限に達しました。時間をおいて、ビルドの実行の「Re-run failed jobs」でやり直してください"
+            fi
+            wait=${waits[$retries]}
+            echo "試行 $attempt は割り当て失敗。$wait 分待ってやり直す"
+            sleep "$((wait * 60))"
+
+            # 待っている間に変わっていないか、やり直す直前に確かめる
+            if [ -n "$PR_NUMBER" ] && [ "$(api "repos/$REPO/pulls/$PR_NUMBER" | jq -r .state)" != "open" ]; then
+              finish notice 0 "PR が閉じられたので、やり直しません"
+            fi
+            now=$(api "repos/$REPO/actions/runs/$run_id" | jq -r '"\(.status) \(.run_attempt)"')
+            if [ "$now" != "completed $attempt" ]; then continue; fi
+            newest=$(list_runs | jq -r '[.workflow_runs[]] | max_by(.run_number).id')
+            if [ "$newest" != "$run_id" ]; then
+              finish notice 0 "新しいコミットの実行があるので、やり直しません"
+            fi
+
+            gh api -X POST "repos/$REPO/actions/jobs/$failed_job/rerun" > /dev/null
+            retries=$((retries + 1))
+            attempt=$((attempt + 1))
+            echo "::notice title=Mac の割り当て::割り当て失敗のため、Mac のジョブをやり直しました（$retries 回目）"
+            echo "- $(date -u +%Y-%m-%dT%H:%M:%SZ) やり直し $retries 回目" >> "$GITHUB_STEP_SUMMARY"
+          done
