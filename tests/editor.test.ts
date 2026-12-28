@@ -578,9 +578,9 @@ test('日本語入力の変換を確定する Enter では直し終えない（�
 test('再生を止めたら、その再生の記録を 1 行で出す', () => {
   const { e, player } = make();
   const stats = e.el.querySelector('.play-stats') as HTMLElement;
-  expect(stats.hidden).toBe(true);
+  expect(stats.hidden).toBe(false); // 出る前から 1 行分を空けておく（レイアウトがずれないように）
+  expect(stats.textContent).toBe('');
   player.onStats?.({ startMs: 120, seconds: 10, shown: 300, fps: 29.9, maxGapMs: 180, stalls: 2, dropped: 4, hardSeeks: 0, holds: 1, misses: 3, audioStalls: 0, skips: 0 });
-  expect(stats.hidden).toBe(false);
   expect(stats.textContent).toContain('止まって見えた 2 回（最長 180 ms）');
   expect(stats.title).toContain('裏の用意が間に合わずシーク 3 回');
 });
@@ -628,7 +628,7 @@ test('H：字幕を冒頭に置く。ショートの頭から再生すると一�
   e.seek(610);
   press(e, 'h');
   expect(e.hook).toBeNull();
-  expect(e.el.querySelector('.hook-line')).toBeNull();
+  expect(e.el.querySelector('.hook-line')!.textContent).toBe(''); // 外しても行は残す（字幕の一覧が上下しないように）
   press(e, 'z', { metaKey: true });
   expect(e.hook).toEqual({ start: 600, end: 630 });
 });
