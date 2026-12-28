@@ -161,6 +161,7 @@ tests/data/          self-check で再生する動画
 ## デプロイ
 
 - `.github/workflows/build.yml` が main への push のたびに Mac（Apple シリコン）の .app を書き出し、`--self-check` で動画を再生できるか確かめる（PR では待ち時間を減らすため書き出さない。`build.yml` 自身を変える PR だけは書き出す。PR のブランチで書き出したいときは Actions の「Build」の「Run workflow」で動かす）
+- GitHub 側の Mac 不足で書き出しが始まらずに失敗したときは、`.github/workflows/mac-runner-retry.yml` が 5 分・15 分・30 分の間隔で最大 3 回まで自動でやり直す（ビルドの失敗や取り消しはやり直さない。3 回やり直しても始まらなければ「Mac Runner Retry」が失敗になる）
 - main への push（マージ）のときは、Releases の「最新版」（タグ `latest`）の `movie-editer-studio-mac.zip` を置き直す（前に置いていた `movie-editer-studio-windows.zip` は消す）
 
 ## 開発ルール
