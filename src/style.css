@@ -709,9 +709,11 @@ table.caps {
   display: flex;
   flex-direction: column;
   gap: 10px;
-  height: 100%;
-  padding: 14px;
-  overflow: auto;
+  margin: 4px 0 16px;
+}
+
+.prepare[hidden] {
+  display: none;
 }
 
 .prepare h2 {
@@ -723,28 +725,6 @@ table.caps {
   margin: 10px 0 4px;
   font-size: 12px;
   color: var(--muted);
-}
-
-.prepare .actions {
-  display: flex;
-  gap: 8px;
-}
-
-.prepare .connect {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  align-items: center;
-  font-size: 13px;
-}
-
-.prepare .connect[hidden] {
-  display: none;
-}
-
-.prepare .connect input {
-  flex: 1;
-  min-width: 220px;
 }
 
 .prepare .items {

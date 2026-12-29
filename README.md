@@ -4,28 +4,20 @@ movie-editer の AI が作ったカットと字幕を人がフレーム単位で
 
 ## 主な機能
 
-- **メニューバーに常駐**し、movie-editer の `shorts serve --watch`（studio の API・Premiere のパネルの依頼・ビューアからの依頼）を動かし続ける。画面を閉じても止めない
-  - ログイン時に画面を出さずに起動する（メニューの「ログイン時に起動する」）。すでに常駐しているときにアプリケーションの一覧・Dock から開くと、その画面を出す
-  - serve が落ちたら起動し直す（1 分に 4 回落ちたら止めて知らせる）。movie-editer を `git pull` した後は、画面・メニューの「serve を再起動」で新しいコードになる
-  - 常駐している間は Mac をスリープさせない（画面は消える。メニューの「Mac をスリープさせない」で切り替え）。外出先からビューアで頼んだ依頼も受け取れる
-  - 依頼（トピック・カット・学習など）が終わったら通知を出す
-  - 元動画・出力のある外付けのドライブ（`/Volumes/…`）がまだつながっていなければ、つながるまで待ってから serve を起動する（5 分たってもつながらなければ知らせる）
-- **本体を別に動かし、つなぐだけにもできる**（「設定」の「本体（serve）」で「つなぐだけ」を選ぶ。ほかの Mac の URL ならいつもこれになる）
-  - 本体（movie-editer の serve）は、1 台の Mac に `shorts setup service` で常駐させる。studio は起動せず、その様子（つながっているか・どの Mac か・外付けのドライブを待っているか・処理中の依頼）を見る
-  - studio を終了・更新しても本体は止まらない。この Mac のスリープも止めない
-  - つながらなくなったらメニューバーに「未接続」と出し、つながったら一覧を読み直す
+- **本体（movie-editer の serve）につなぐだけ**。本体は studio と分けて、1 台の Mac に `shorts setup service` で常駐させる（スリープ止め・環境の確かめ・更新も本体が自分でする）。studio は本体を起動も停止もしない
+  - studio は普通のアプリ（メニューバーに常駐しない・ログイン時に起動しない）。閉じる・⌘Q で終わる（編集中なら聞く）。終了・更新しても本体は止まらない
+  - 前の版で作ったログイン時の起動（`~/Library/LaunchAgents/ME Studio.plist`・`movie-editer studio.plist`）は、起動したときに消す
+  - 本体の様子（つながっているか・どの Mac か・外付けのドライブを待っているか・処理中の依頼）を見る。つながらなくなったら知らせ、つながったら一覧を読み直す
   - ほかの Mac の本体なら、依頼が終わった通知はこの Mac にも出す（本体の通知は本体の Mac にしか出ないため）。同じ Mac の本体なら、本体の通知に任せる
-  - 「serve を再起動」は、合言葉を付けて本体に頼む（依頼の処理中は断られる）。同じ Mac の本体なら合言葉（`~/.config/shorts/update-key`）をアプリが読む。ほかの Mac の本体なら「設定」の「合言葉」に入れる（アプリの設定フォルダの `service.json` に、自分だけが読める形で置く）
+  - 「serve を再起動」・「準備」の直す・素材のフォルダを変えるは、合言葉を付けて本体に頼む（依頼の処理中は断られる）。同じ Mac の本体なら合言葉（`~/.config/shorts/update-key`）をアプリが読む。ほかの Mac の本体なら「設定」の「合言葉」に入れる（アプリの設定フォルダの `service.json` に、自分だけが読める形で置く）
   - 本体とデータの形の版が合わなければ、どちらを更新すればよいかを出す
-  - 素材のフォルダを変える・作ったショートを Premiere で開くのは、本体のある Mac でする
-- **起動のたびに環境を確かめ、足りないものは「準備」の画面で直す**（Mac）
-  - studio 自身が Homebrew・git・Python 3.12・Node.js・movie-editer のフォルダを、movie-editer があればその `shorts doctor --json` を確かめる
-  - 必須が足りなければ serve を起動せず「準備」の画面を出す（ログイン時の起動でも）。項目ごとのボタンで直す：Homebrew で入れる・movie-editer を `~/Developer/movie-editer` に入れる・`shorts setup <項目>`・フォルダやファイルを選ぶ・手でやること（Homebrew の導入・GitHub と Claude Code のログイン・フルディスクアクセスなど）のやり方
-  - 起動の少し後と 1 日 1 回、裏で詳しく確かめ（Firestore・`git fetch`）、movie-editer などに更新があればメニューバーと通知で知らせる。「準備」の「更新する」で `shorts setup update` して serve を起動し直す
-  - studio 自身も、同じときに Releases の「最新版」の `latest.json` を読み、新しい版があれば「準備」に「studio（このアプリ）」の項目を出して知らせる。「更新する」を押したときだけ、署名を確かめてから入れ、serve を止めてアプリを起動し直す（勝手には入れない。Mac だけ）
-  - 設定できている元動画のフォルダ・出力フォルダ・Firebase の鍵も「変える」で選び直せる。出力フォルダは、いまの中身を新しい所に写してから変える（前のものは消さない。新しい所が空のまま変えると、ビューアから動画が消えてしまうため）
-  - メニューバーの「準備・確認…」からいつでも開ける
-  - 終わらせるのはメニューの「終了」か ⌘Q（依頼の処理中なら聞く）。ターミナルで起動した serve がすでに動いていれば、それを使う
+  - 素材のフォルダを変える・フォルダを選んで直す・作ったショートを Premiere で開くのは、本体のある Mac でする（パスがその Mac のものなので）
+- **「準備」：本体が確かめた環境と更新を見て、直すのを本体に頼む**（上の「準備」で開く。一覧と入れ替わる）
+  - 本体が起動の後・少し後（詳しく）・1 日 1 回に `shorts doctor` で確かめた結果を出す（`/api/service/doctor`）。「確かめ直す」で確かめ直してもらう
+  - 項目ごとのボタンで、本体に `shorts setup <項目>` を頼み、進み具合を出す（`/api/service/setup`）。仮想環境・設定・更新などで本体が起動し直すときは、つながるまで待って読み直す。手でやること（GitHub と Claude Code のログイン・フルディスクアクセスなど）はやり方を出す
+  - 足りないもの・更新があれば一覧の上に知らせを出す
+  - studio 自身も Releases の「最新版」の `latest.json` を読み、新しい版があれば「準備」に「studio（このアプリ）」の項目を出す。「更新する」を押したときだけ、署名を確かめてから入れてアプリを起動し直す（勝手には入れない）
+  - 出力フォルダを変えるときは、本体がいまの中身を新しい所に写してから変える（前のものは消さない。新しい所が空のまま変えると、ビューアから動画が消えてしまうため）
 - **ホームはビューア（movie-editer-viewer）と同じ画面**（ビューアのコードと見た目をそのまま使う。データは Firestore でなく serve の `/api/viewer/*`・`/api/sources`・`/api/jobs` から。前の serve では「準備」で movie-editer を更新するよう出す）
   - 一覧：元動画（フォルダごと。「トピックを作る」）・出力一覧・学習。動画名で動画のページへ
   - 動画のページ：トピック（チェックして「カットを作る」、微調整したものは「学習させる」）・カット・学習・依頼。カットのあるトピックとカットのカードの「開く」で編集画面へ（Premiere への書き出し・ショート作りもそこから）
@@ -49,21 +41,18 @@ GitHub の Releases の「[最新版](https://github.com/keigo-hisazumi/movie-ed
 
 名前を「ME Studio」に変えたときのこと：
 
-- 「更新する」で上げると、アプリの中身は新しくなるが、`/Applications` のファイルの名前は前の「movie-editer studio」のまま（メニューバー・Dock・通知・ウィンドウの名前は「ME Studio」になる）。そのまま使ってよい。Finder で名前を変えてもよく、変えた後に一度開けば、ログイン時の起動も新しい場所に直る
-- ログイン時の起動は、起動のたびに `~/Library/LaunchAgents/ME Studio.plist` に書き直す。前の名前の `movie-editer studio.plist` があれば消して移す
-- 記録の場所は `~/Library/Logs/ME Studio.log`・`~/Library/Logs/ME Studio/serve.log` に変わる（前の記録は前の名前のフォルダに残る）
+- 「更新する」で上げると、アプリの中身は新しくなるが、`/Applications` のファイルの名前は前の「movie-editer studio」のまま（Dock・通知・ウィンドウの名前は「ME Studio」になる）。そのまま使ってよい。Finder で名前を変えてもよい
+- 記録の場所は `~/Library/Logs/ME Studio.log` に変わる（前の記録は前の名前のフォルダに残る）
 - 設定（WebView の保存）とアプリの ID（`identifier`）は変えていないので、設定は残り、フルディスクアクセスなどの許可も名前を変えたことでは外れない
-- zip で入れ直すときは、前の「movie-editer studio」を終了してゴミ箱に入れてから入れる（2 つ入れると両方が常駐してしまう）
+- zip で入れ直すときは、前の「movie-editer studio」を終了してゴミ箱に入れてから入れる
 
 ## 使い方
 
 1. movie-editer でトピックのカットを作る（`/cut`。波形も作られる）。アプリは元動画（`topic_XX/cut.json` の場所）をそのまま再生する
-2. アプリを開き、つなぐ serve を設定する
-   - 新しい Mac：アプリを `/Applications` に入れて開くと「準備」の画面が出る。上から順に直す（「足りないものをすべて直す」で自動で直せるものをまとめて直す）
-   - Mac（movie-editer と同じ PC）：「movie-editer のフォルダ」を選ぶ。アプリが serve を起動して見張り続ける（ターミナルで起動した serve が動いていればそれを使う）。serve の出力は `~/Library/Logs/ME Studio/serve.log`（メニューの「serve の記録を開く」）
-   - Mac に本体を常駐させるとき：メニューの「終了」で studio を終わらせてから、movie-editer のフォルダで `.venv/bin/python -m shorts setup service` を実行する。studio を開き、「設定」の「本体（serve）」を「つなぐだけ」にして「つなぐ」を押す（URL は `http://127.0.0.1:8765` のまま）
-   - 別の Mac：本体を常駐させた Mac の URL（例 `http://<名前>.local:8765`。`setup service` の終わりに出る）を、「準備」の画面の「つなぐ」か「設定」の「serve の URL」に入れる。movie-editer・Homebrew などは要らない。初めてのとき、macOS がローカルネットワークを使う許可を聞く
-   - studio が本体を動かす形に戻すとき：`shorts setup service --remove` で常駐を外し、「設定」の「本体（serve）」を「この Mac の studio が動かす」にする
+2. 本体を常駐させ、アプリからつなぐ
+   - 本体の Mac：movie-editer のフォルダで `.venv/bin/python -m shorts setup service` を一度実行する（ログイン時に本体が起動し、落ちたら起動し直す）。studio は URL `http://127.0.0.1:8765` のままでつながる
+   - 別の Mac：本体を常駐させた Mac の URL（例 `http://<名前>.local:8765`。`setup service` の終わりに出る）を「設定」の「serve の URL」に入れ、合言葉も入れる。movie-editer・Homebrew などは要らない。初めてのとき、macOS がローカルネットワークを使う許可を聞く
+   - 前の版で studio が本体を動かしていた Mac は、studio を更新した後に `shorts setup service` を実行する（本体が動いていない間は studio からつながらない。ターミナルで serve を動かしているなら「準備」の「本体の常駐（LaunchAgent）」から入れてもよい）
 3. トピックをダブルクリックで開いて直し、保存する（`topic_XX/edit.json` の新しい版になる。前の版は `topic_XX/edits/` に残る。ほかで保存されていたら保存せずに知らせる）
 4. 直し終わったら「ショートを作る」を押す（movie-editer の `shorts short <動画パス> <トピックID>` と同じ。効果音・画像を Claude Code に決めてもらうときは serve の依頼になり、終わるのを待つ。Premiere を開き、movie-editer-premiere のパネルを入れておく）
 
@@ -141,16 +130,15 @@ src/
   lib/timeline.ts    区間と字幕のフレームの計算（movie-editer の shorts/edit.py と同じ数え方）
   lib/api.ts         serve の API
   lib/native.ts      Rust 側に頼むこと
-  ui/home.ts         ホーム（設定（接続・再生）・常駐の様子と、ビューアと同じ一覧）
-  ui/prepare.ts      「準備」の画面（起動時の確かめの項目と直すボタン）
+  ui/home.ts         ホーム（設定（接続・再生）・本体の様子と、ビューアと同じ一覧）
+  ui/prepare.ts      「準備」の画面（本体が確かめた項目と、本体に直すのを頼むボタン）
   ui/pages.ts        ビューアと同じ一覧・動画のページ（movie-editer-viewer の描画を使う）と、依頼を出す・取り消す・開く
   ui/scope-css.ts    ビューアの style.css をホームの中だけに効かせる
 src-tauri/
-  src/lib.rs         serve への HTTP・メニューバー・画面を隠す・終わる・通知・記録・self-check の入口
-  src/serve.rs       serve の起動と停止・出力の記録（serve.log）
-  src/service.rs     常駐：serve の見張り（落ちたら起動し直す・/api/status・依頼が終わったか）と設定（service.json）。つなぐだけのときは本体を見るだけ
-  src/power.rs       常駐している間 Mac をスリープさせない（IOPMAssertion）
-  src/setup.rs       起動時の確かめ（Homebrew など・shorts doctor）と直し（brew・clone・shorts setup）・外付けのドライブ待ち
+  src/lib.rs         serve への HTTP・終わる・通知・記録・self-check の入口・前のログイン時の起動を消す
+  src/service.rs     本体の見張り（/api/status・依頼が終わったか）と設定（service.json：URL・合言葉）・合言葉を付けて本体に頼む
+  src/appupdate.rs   studio 自身の更新（tauri updater）
+  src/open.rs        Premiere のプロジェクト・https を開く
   src/selfcheck.rs   self-check の HTTP サーバー（Range 対応）
   tauri.conf.json    アプリの設定（ウィンドウ・CSP・書き出し）
   Info.plist         書き出すときに足す Mac の設定（ローカルネットワークを使う理由・LAN の中の http）

@@ -1,16 +1,16 @@
 /**
  * ホームの「設定」の「素材のフォルダ」：BGM・効果音・画像などの素材のフォルダと、画像のフォルダの中で使うフォルダを選び直す。
  * - 今の値は serve の GET /api/settings/folders（config.yaml・config.local.yaml・style.md を重ねたもの）
- * - 変えるときは `shorts setup config <引数> <値>`（config.local.yaml の行だけ書き換える）。書いた後アプリが serve を起動し直す
- * - 本体が別の Mac にあるときは見るだけ（設定ファイルは本体の Mac にある）
+ * - 変えるときは本体に頼む（`POST /api/service/setup` の config。本体が `shorts setup config <引数> <値>` で config.local.yaml の
+ *   行だけ書き換え、起動し直す。合言葉が要る）
+ * - 本体が別の Mac にあるときは見るだけ（選んだフォルダはこの Mac のパスなので）
  * - 「使わない」は空にする（その素材を付けない）。画像のフォルダの中で使うフォルダを 1 つも選ばなければ、すべてを使う
  */
-import { domDialogs } from './dialogs';
 import { open as openDialog } from '@tauri-apps/plugin-dialog';
 import { localPort, type Api, type FolderSettings } from '../lib/api';
 import { esc } from '../lib/fmt';
-import { inTauri, runFix, serviceStatus } from '../lib/native';
-import { connectOnly, loadSettings } from '../lib/settings';
+import { bodySetup, inTauri } from '../lib/native';
+import { waitSetup } from './prepare';
 
 /** 設定の画面の中身（素材のフォルダの行と、使う画像のフォルダのチェック） */
 export function folderSettingsHtml(s: FolderSettings): string {
@@ -56,7 +56,7 @@ export class FolderSettingsView {
 
   constructor(
     private readonly api: () => Api,
-    /** 書き換えた後、serve が起動し直してから一覧を読み直す */
+    /** 書き換えた後、本体が起動し直してから一覧を読み直す */
     private readonly reload: () => Promise<void>,
   ) {
     this.el = document.createElement('div');
@@ -81,11 +81,11 @@ export class FolderSettingsView {
       // 設定ファイルは本体の Mac にあるので、ほかの Mac からは見るだけ
       if (localPort(this.api().base) === null) {
         for (const b of this.el.querySelectorAll('button, input')) (b as HTMLButtonElement | HTMLInputElement).disabled = true;
-        this.msg.textContent = '素材のフォルダは、本体のある Mac の studio で変えます';
+        this.msg.textContent = '素材のフォルダは、本体のある Mac の studio で変えます（選んだフォルダはこの Mac のパスになるため）';
       }
     } catch (e) {
       this.body.replaceChildren();
-      this.msg.textContent = `読めませんでした（serve が古いときは movie-editer を更新してください）：${String(e)}`;
+      this.msg.textContent = `読めませんでした（本体が古いときは movie-editer を更新してください）：${String(e)}`;
     }
   }
 
@@ -97,24 +97,22 @@ export class FolderSettingsView {
 
   private async set(arg: string, value: string): Promise<void> {
     if (!inTauri() || !arg) return;
-    const st = await serviceStatus().catch(() => null);
-    const busy = !!st?.api?.jobs?.running || (st?.api?.jobs?.queued ?? 0) > 0;
-    if (busy && connectOnly(loadSettings())) {
-      await domDialogs.warn('設定', '処理中・待ちの依頼があります。終わってから変えてください。');
-      return;
-    }
-    if (busy && !(await domDialogs.confirm('設定', '処理中・待ちの依頼があります。設定を変えると serve を起動し直すので止まります。変えますか？', '変える'))) return;
     for (const b of this.el.querySelectorAll('button')) b.disabled = true;
-    this.msg.textContent = '設定を書き換えています…';
+    this.msg.textContent = '本体に設定を書き換えてもらっています…';
     try {
-      await runFix('setup', 'config', [arg, value]);
-      this.msg.textContent = 'serve を起動し直しています…';
+      // 処理中・待ちの依頼があれば本体が断る
+      const done = await waitSetup(await bodySetup('config', [arg, value]));
+      if (done.status === 'error') throw new Error(done.message);
+      this.msg.textContent = '本体が起動し直しています…';
+      await sleep(2000);
       await this.reload();
       await this.load();
       this.msg.textContent = '変えました';
     } catch (e) {
-      this.msg.textContent = `変えられませんでした：${String(e)}`;
+      this.msg.textContent = `変えられませんでした：${e instanceof Error ? e.message : String(e)}`;
       for (const b of this.el.querySelectorAll('button')) b.disabled = false;
     }
   }
 }
+
+const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));

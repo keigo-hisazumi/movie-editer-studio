@@ -1,18 +1,18 @@
 /**
- * movie-editer-studio：movie-editer の AI が作ったカットと字幕を、人がフレーム単位で直す Mac・Windows のアプリ（Tauri）。
- * ファイルの読み書きは movie-editer の serve（`shorts serve`）の API に頼む。
+ * movie-editer-studio：movie-editer の AI が作ったカットと字幕を、人がフレーム単位で直す Mac のアプリ（Tauri）。
+ * ファイルの読み書きは movie-editer の本体（Mac に常駐している `shorts serve`）の API に頼む。studio は本体を動かさない。
+ * 画面はホーム（ビューアと同じ一覧・準備・設定）と編集画面だけ。閉じたらアプリは終わる（メニューバーには残らない）。
  */
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import './style.css';
 import { Editor } from './editor/editor';
 import { Api, ApiError, type Peaks } from './lib/api';
 import { listen } from '@tauri-apps/api/event';
-import { envCheck, envLast, hideWindow, inTauri, quitApp, selfCheckTarget, writeLog, type EnvResult } from './lib/native';
+import { inTauri, quitApp, selfCheckTarget, writeLog } from './lib/native';
 import { loadSettings } from './lib/settings';
 import { runSelfCheck } from './selfcheck';
 import { domDialogs } from './ui/dialogs';
 import { Home } from './ui/home';
-import { Prepare } from './ui/prepare';
 
 const APP = 'ME Studio';
 
@@ -33,39 +33,17 @@ class App {
   api = new Api(loadSettings().serveUrl);
   editor: Editor | null = null;
   readonly home: Home;
-  readonly prepare: Prepare;
   private readonly root: HTMLElement;
 
   constructor(root: HTMLElement) {
     this.root = root;
     this.home = new Home(this);
-    this.prepare = new Prepare({ done: () => void this.leavePrepare() });
-    this.prepare.el.hidden = true;
-    root.append(this.home.el, this.prepare.el);
+    root.append(this.home.el);
   }
 
-  /** 「準備」の画面にする（編集中なら保存していない変更を聞いてから） */
-  async openPrepare(r: EnvResult | null = null): Promise<void> {
-    if (!(await this.confirmLeave())) return;
-    this.closeEditor();
-    this.home.el.hidden = true;
-    this.prepare.el.hidden = false;
-    this.setTitle(`準備 — ${APP}`);
-    if (r) this.prepare.show(r);
-    else await this.prepare.check(true);
-  }
-
-  private async leavePrepare(): Promise<void> {
-    this.prepare.el.hidden = true;
-    this.home.syncSettings(); // 「別の Mac の本体につなぐ」で変わっていることがある
-    this.showHome();
-    this.home.showEnv(await envLast().catch(() => null));
-    await this.home.reload();
-  }
-
-  /** ホームの設定の画面を開いた・閉じた */
-  settingsShown(open: boolean): void {
-    this.setTitle(open ? `設定 — ${APP}` : APP);
+  /** ホームの準備・設定の画面を開いた・閉じた */
+  panelShown(panel: 'prepare' | 'settings' | null): void {
+    this.setTitle(panel === 'settings' ? `設定 — ${APP}` : panel === 'prepare' ? `準備 — ${APP}` : APP);
   }
 
   private setTitle(t: string): void {
@@ -118,41 +96,16 @@ class App {
   async goHome(): Promise<void> {
     if (!(await this.confirmLeave())) return;
     this.closeEditor();
-    this.home.closeSettings();
+    this.home.closePanels();
     this.setTitle(APP);
-    this.prepare.el.hidden = true;
     this.home.el.hidden = false;
     await this.home.reload();
-  }
-
-  /** 一覧の画面にする（閉じた画面を次に開いたとき一覧から始まるように） */
-  showHome(): void {
-    this.home.closeSettings();
-    this.setTitle(APP);
-    this.prepare.el.hidden = true;
-    this.home.el.hidden = false;
   }
 
   closeEditor(): void {
     this.editor?.destroy();
     this.editor = null;
   }
-}
-
-/** 起動時の確かめの結果（まだならアプリが確かめ終わるまで待つ。60 秒たっても無ければ自分で確かめる） */
-async function firstEnv(): Promise<EnvResult | null> {
-  const last = await envLast().catch(() => null);
-  if (last) return last;
-  return new Promise((resolve) => {
-    let done = false;
-    const finish = (r: EnvResult | null): void => {
-      if (done) return;
-      done = true;
-      resolve(r);
-    };
-    void listen<EnvResult>('studio://env', (e) => finish(e.payload));
-    setTimeout(() => void envCheck(true).then(finish, () => finish(null)), 60_000);
-  });
 }
 
 async function main(): Promise<void> {
@@ -166,30 +119,20 @@ async function main(): Promise<void> {
   window.addEventListener('unhandledrejection', (e) => void report('エラーが起きました', e.reason));
   const app = new App(root);
   if (inTauri()) {
-    // 閉じるボタン：保存していない変更を聞いてから、一覧に戻して画面を隠す（アプリはメニューバーに残り、serve も動かし続ける）
+    // 閉じるボタン・⌘Q：保存していない変更を聞いてから閉じる（アプリは終わる。本体は別に動いているので止まらない）
     const win = getCurrentWindow();
     void win.onCloseRequested(async (e) => {
+      if (!app.editor?.dirty && app.editor?.editingRow == null) return;
       e.preventDefault();
       if (!(await app.confirmLeave())) return;
       app.closeEditor();
-      app.showHome();
-      await hideWindow();
+      await win.destroy();
     });
-    // ⌘Q・メニューバーの「終了」：保存していない変更を聞いてから、アプリに終わってもらう（依頼の処理中ならアプリが聞く）
     void listen('studio://quit-requested', async () => {
       if (!(await app.confirmLeave())) return;
       app.closeEditor();
       await quitApp();
     });
-    // メニューバーの「準備・確認…」・起動時の確かめで必須が足りないとき
-    void listen('studio://open-prepare', () => void envLast().then((r) => app.openPrepare(r)));
-    // 起動時の確かめ（アプリが起動してすぐ始める）の結果を待ち、必須が足りなければ「準備」から始める
-    const r = await firstEnv();
-    app.home.showEnv(r);
-    if (r && !r.ok) {
-      await app.openPrepare(r);
-      return;
-    }
   }
   await app.home.reload();
 }
