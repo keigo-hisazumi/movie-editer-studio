@@ -381,6 +381,10 @@ input {
 .play-stats {
   color: var(--muted);
   font-size: 11px;
+  /* 高さを決めておく。空のとき（Menlo の空白）と出たとき（日本語はヒラギノで描く）で行の高さが変わらないように */
+  flex: none;
+  height: 16px;
+  line-height: 16px;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
