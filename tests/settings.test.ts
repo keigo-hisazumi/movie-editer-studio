@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { connectOnly, loadPlayerKind, loadSettings, normalizeUrl, savePlayerKind, saveSettings } from '../src/lib/settings';
+import { loadPlayerKind, loadSettings, normalizeUrl, savePlayerKind, saveSettings } from '../src/lib/settings';
 
 test('再生のやり方：既定は WebCodecs、標準を選んだら標準', () => {
   localStorage.removeItem('movie-editer-studio:player');
@@ -18,11 +18,9 @@ test('serve の URL：http:// とポートは省ける', () => {
   expect(normalizeUrl('http://[::1]')).toBe('http://[::1]:8765');
 });
 
-test('つなぐだけ：選んだときと、ほかの Mac の URL のとき。前の設定はそのまま', () => {
-  localStorage.setItem('movie-editer-studio:settings', JSON.stringify({ serveUrl: 'http://127.0.0.1:8765', repo: '/x' }));
-  expect(loadSettings()).toEqual({ serveUrl: 'http://127.0.0.1:8765', repo: '/x', connect: false });
-  expect(connectOnly(loadSettings())).toBe(false);
-  saveSettings({ ...loadSettings(), connect: true });
-  expect(connectOnly(loadSettings())).toBe(true);
-  expect(connectOnly({ serveUrl: 'http://mac-mini.local:8765', connect: false })).toBe(true);
+test('前の版の設定（repo・connect）は読み飛ばし、URL だけを使う', () => {
+  localStorage.setItem('movie-editer-studio:settings', JSON.stringify({ serveUrl: 'http://mac-mini.local:8765', repo: '/x', connect: true }));
+  expect(loadSettings()).toEqual({ serveUrl: 'http://mac-mini.local:8765' });
+  saveSettings({ serveUrl: 'http://127.0.0.1:8765' });
+  expect(JSON.parse(localStorage.getItem('movie-editer-studio:settings')!)).toEqual({ serveUrl: 'http://127.0.0.1:8765' });
 });

@@ -14,7 +14,6 @@ use tauri_plugin_updater::{Update, UpdaterExt};
 #[derive(Default)]
 pub struct AppUpdate {
     pending: Mutex<Option<Update>>,
-    item: Mutex<Option<Value>>,
 }
 
 /// 「準備」の画面の項目。new が Some なら更新がある。err は確かめられなかった理由
@@ -37,7 +36,7 @@ pub fn item(current: &str, new: Option<&str>, err: Option<&str>) -> Value {
     json!({"id": "app-update", "title": "studio（このアプリ）", "status": status, "required": false, "detail": detail, "fix": fix})
 }
 
-/// latest.json を読んで確かめ、結果の項目を覚えて返す
+/// latest.json を読んで確かめ、結果の項目を返す（新しい版があれば入れるときのために覚える）
 pub fn check(app: &AppHandle) -> Value {
     let current = app.package_info().version.to_string();
     let res = tauri::async_runtime::block_on(async {
@@ -57,13 +56,7 @@ pub fn check(app: &AppHandle) -> Value {
         }
         Err(e) => item(&current, None, Some(&e)),
     };
-    *state.item.lock().unwrap() = Some(v.clone());
     v
-}
-
-/// 最後に確かめた項目（まだなら None）
-pub fn last(app: &AppHandle) -> Option<Value> {
-    app.state::<AppUpdate>().item.lock().unwrap().clone()
 }
 
 /// 確かめた新しい版を落として入れる（起動し直すのは呼んだ側）

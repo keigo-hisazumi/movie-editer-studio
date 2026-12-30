@@ -1,52 +1,48 @@
 import { beforeEach, expect, test, vi } from 'vitest';
-import type { EnvResult } from '../src/lib/native';
+import type { DoctorReport, SetupState } from 'movie-editer-schema';
 
-const calls: unknown[][] = [];
-const connectRes: EnvResult = {
-  ok: true, repo: '', quick: true, connect: true,
-  items: [{ id: 'connect', title: 'つなぐ本体', status: 'ok', required: false, detail: '', fix: null }],
-};
-const childRes: EnvResult = {
-  ok: false, repo: '', quick: true,
-  items: [{ id: 'brew', title: 'Homebrew', status: 'missing', required: true, detail: '', fix: null }],
-};
+const setups: unknown[][] = [];
+let report: DoctorReport;
+let state: SetupState;
 
 vi.mock('../src/lib/native', async (orig) => ({
   ...(await orig<typeof import('../src/lib/native')>()),
   inTauri: () => true,
-  setService: async (...a: unknown[]) => void calls.push(a),
-  envCheck: async () => connectRes,
+  bodyDoctor: async () => report,
+  bodySetupState: async () => state,
+  bodySetup: async (...a: unknown[]) => {
+    setups.push(a);
+    const task = { id: 't1', item: String(a[0]), status: 'ok', lines: ['できた'], message: '', started: '', finished: '', restart: false };
+    state = { task } as SetupState;
+    return task;
+  },
+  appUpdateCheck: async () => null,
   serviceStatus: async () => null,
 }));
 vi.mock('@tauri-apps/api/event', () => ({ listen: async () => () => undefined }));
 
 const { Prepare } = await import('../src/ui/prepare');
 const { FolderSettingsView } = await import('../src/ui/folders');
-const { loadSettings, saveSettings } = await import('../src/lib/settings');
+const { saveSettings } = await import('../src/lib/settings');
 
 beforeEach(() => {
   localStorage.clear();
-  calls.length = 0;
+  setups.length = 0;
+  state = { task: null } as SetupState;
+  report = {
+    ok: false, quick: false, checking: false, checked: null, error: '',
+    items: [{ id: 'venv', title: '仮想環境', status: 'missing', required: true, detail: '', fix: { kind: 'auto', setup: 'venv' } }],
+  } as unknown as DoctorReport;
 });
 
-test('準備：何も入っていない Mac でも、別の Mac の本体につなぐだけで一覧に進める', async () => {
-  const done = vi.fn();
-  const p = new Prepare({ done });
-  p.show(childRes);
-  const form = p.el.querySelector<HTMLFormElement>('.connect')!;
-  expect(form.hidden).toBe(false);
-  expect(p.el.querySelector<HTMLButtonElement>('.go')!.hidden).toBe(true);
-
-  await p.connect(' ');
-  expect(done).not.toHaveBeenCalled();
-  expect(calls).toEqual([]);
-
-  await p.connect('mac-mini.local');
-  expect(calls).toEqual([['', 8765, true, 'http://mac-mini.local:8765']]);
-  expect(loadSettings()).toEqual({ serveUrl: 'http://mac-mini.local:8765', repo: '', connect: true });
-  expect(done).toHaveBeenCalledOnce();
-  expect(form.hidden).toBe(true);
-  expect(p.el.querySelector('.msg')!.textContent).toContain('つなぐだけ');
+test('準備：本体が確かめた結果を出し、直すのは本体に頼む', async () => {
+  const reconnect = vi.fn(async () => true);
+  const p = new Prepare({ api: () => ({ base: 'http://mac-mini.local:8765' }) as never, reconnect });
+  await p.load();
+  const btn = [...p.el.querySelectorAll<HTMLButtonElement>('.items button')].find((b) => b.textContent === '直す')!;
+  expect(btn).toBeTruthy();
+  btn.click();
+  await vi.waitFor(() => expect(setups).toEqual([['venv', []]]));
 });
 
 test('素材のフォルダ：別の Mac の本体なら見るだけ', async () => {
@@ -62,7 +58,7 @@ test('素材のフォルダ：別の Mac の本体なら見るだけ', async () 
   const remote = await view('http://mac-mini.local:8765');
   expect([...remote.querySelectorAll('button')].every((b) => b.disabled)).toBe(true);
   expect(remote.textContent).toContain('本体のある Mac');
-  saveSettings({ serveUrl: 'http://127.0.0.1:8765', repo: '/x', connect: true });
+  saveSettings({ serveUrl: 'http://127.0.0.1:8765' });
   const here = await view('http://127.0.0.1:8765');
   expect([...here.querySelectorAll('button')].some((b) => b.disabled)).toBe(false);
 });

@@ -6,7 +6,7 @@ import { Home, serviceLine, storageNotice, versionNotice, type HomeHost } from '
 beforeEach(() => localStorage.clear());
 
 test('設定：再生のやり方・つまみの音を選ぶとすぐ保存し、開くたびに読み直す', () => {
-  const home = new Home({ openPrepare: () => {} } as unknown as HomeHost);
+  const home = new Home({} as unknown as HomeHost);
   const player = home.el.querySelector<HTMLSelectElement>('[name=player]')!;
   const scrub = home.el.querySelector<HTMLInputElement>('[name=scrub]')!;
   expect(player.value).toBe('webcodecs');
@@ -27,11 +27,11 @@ test('設定：再生のやり方・つまみの音を選ぶとすぐ保存し�
 
 test('設定：上の「設定」で専用の画面を開き、「一覧へ」・Esc で一覧に戻る', () => {
   const shown: boolean[] = [];
-  const home = new Home({ openPrepare: () => {}, settingsShown: (o: boolean) => shown.push(o) } as unknown as HomeHost);
+  const home = new Home({ panelShown: (p: string | null) => shown.push(p !== null) } as unknown as HomeHost);
   document.body.append(home.el);
   const conn = home.el.querySelector<HTMLElement>('.conn')!;
   const list = home.pages.body;
-  expect([conn.hidden, list.hidden, home.settingsOpen]).toEqual([true, false, false]); // 初めは一覧
+  expect([conn.hidden, list.hidden, home.panelOpen]).toEqual([true, false, false]); // 初めは一覧
 
   home.el.querySelector<HTMLButtonElement>('.toggle-conn')!.click();
   expect([conn.hidden, list.hidden, home.pages.crumb.hidden]).toEqual([false, true, true]); // 一覧・パンくずと入れ替わる
@@ -40,30 +40,32 @@ test('設定：上の「設定」で専用の画面を開き、「一覧へ」�
 
   home.openSettings();
   document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
-  expect(home.settingsOpen).toBe(false);
+  expect(home.panelOpen).toBe(false);
   expect(shown).toEqual([true, false, true, false]);
   home.el.remove();
 });
 
-test('設定：つなぐだけのとき、使う欄だけを出す', () => {
-  saveSettings({ serveUrl: 'http://mac-mini.local:8765', repo: '', connect: true });
-  const home = new Home({ openPrepare: () => {} } as unknown as HomeHost);
-  const el = <T extends HTMLElement>(q: string): T => home.el.querySelector<T>(q)!;
-  const mode = el<HTMLSelectElement>('[name=mode]');
-  const url = el<HTMLInputElement>('[name=url]');
-  expect(mode.value).toBe('connect');
-  expect([el('.repo-row').hidden, el('.key-row').hidden]).toEqual([true, false]); // 別の Mac：フォルダは要らず、合言葉が要る
+test('準備：上の「準備」で専用の画面を開き、設定と入れ替わる', () => {
+  const shown: (string | null)[] = [];
+  const home = new Home({ panelShown: (p: string | null) => shown.push(p) } as unknown as HomeHost);
+  const prepare = home.prepare.el;
+  const conn = home.el.querySelector<HTMLElement>('.conn')!;
+  home.el.querySelector<HTMLButtonElement>('header .open-prepare')!.click();
+  expect([prepare.hidden, conn.hidden, home.pages.body.hidden]).toEqual([false, true, true]);
+  home.openSettings();
+  expect([prepare.hidden, conn.hidden]).toEqual([true, false]);
+  home.closePanels();
+  expect([prepare.hidden, conn.hidden, home.pages.body.hidden]).toEqual([true, true, false]);
+  expect(shown).toEqual(['prepare', 'settings', null]);
+});
 
-  url.value = '127.0.0.1';
-  url.dispatchEvent(new Event('input'));
-  expect([el('.repo-row').hidden, el('.key-row').hidden]).toEqual([false, true]); // この Mac に常駐：合言葉はアプリが読む
-
-  // この Mac で動かすように戻すと、別の Mac の URL は残さない
-  url.value = 'http://mac-mini.local:8765';
-  mode.value = 'child';
-  mode.dispatchEvent(new Event('change'));
-  expect(url.value).toBe('http://127.0.0.1:8765');
-  expect([el('.repo-row').hidden, el('.key-row').hidden]).toEqual([false, true]);
+test('設定：本体の URL と合言葉だけ（movie-editer のフォルダ・動かし方は無い）', () => {
+  saveSettings({ serveUrl: 'http://mac-mini.local:8765' });
+  const home = new Home({} as unknown as HomeHost);
+  expect(home.el.querySelector<HTMLInputElement>('[name=url]')!.value).toBe('http://mac-mini.local:8765');
+  expect(home.el.querySelector<HTMLElement>('.key-row')!.hidden).toBe(false);
+  expect(home.el.querySelector('[name=mode]')).toBeNull();
+  expect(home.el.querySelector('[name=repo]')).toBeNull();
 });
 
 const connected = (api: object): ServiceStatus => ({ mode: 'connected', message: '', api }) as ServiceStatus;
@@ -87,7 +89,7 @@ test('版が合わないときだけ知らせる', () => {
 });
 
 test('起動し直すボタン：つないだ本体は、合言葉で頼めるときだけ', () => {
-  const home = new Home({ openPrepare: () => {} } as unknown as HomeHost);
+  const home = new Home({} as unknown as HomeHost);
   const btn = home.el.querySelector<HTMLButtonElement>('.restart')!;
   home.showService(connected({ outdated: true, restart: true }));
   expect(btn.hidden).toBe(false);
