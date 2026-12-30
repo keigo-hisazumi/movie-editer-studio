@@ -5,9 +5,10 @@
 //!
 //! - serve への HTTP（`http_request`・バイナリは `http_bytes`）：serve は CORS のヘッダーを返さないので、画面の fetch でなくここから呼ぶ
 //! - 本体の見張り（service.rs）：つなぐ本体の URL と合言葉（`set_service`・`set_update_key`・`service_config`）、
-//!   つながっているか（`service_status`、変わると `studio://status`）、依頼が終わったら通知。
+//!   つながっているか（`service_status`、変わると `studio://status`）。依頼が終わった通知は ME Hub が出す（studio は出さない）。
 //!   本体を動かす API（起動し直す `restart_serve`・準備 `body_call`）は合言葉を付けて呼ぶ
 //! - studio 自身の更新（appupdate.rs。`app_update_check`・`app_update_install`）
+//! - ME Hub からのリンク（mestudio://open?video=&topic=&serve=）：画面を前に出す。開くのは画面（src/main.ts の openLink）
 //! - 作ったショートを Premiere で開く（`open_external`、open.rs）
 //! - 思わぬエラーの記録（`write_log`）：Mac は ~/Library/Logs/ME Studio.log
 //! - self-check（`--self-check [動画]`）：書き出したアプリで動画を再生できるかを CI で確かめる（`self_check_target`・`self_check_done`）
@@ -25,7 +26,7 @@ use std::time::Duration;
 use serde::Serialize;
 use serde_json::Value;
 use tauri::{AppHandle, Emitter, Manager, State};
-use tauri_plugin_notification::NotificationExt;
+use tauri_plugin_deep_link::DeepLinkExt;
 
 use selfcheck::SelfCheck;
 use service::{Service, ServiceView, Status};
@@ -265,7 +266,7 @@ pub fn run() {
     }
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
-        .plugin(tauri_plugin_notification::init())
+        .plugin(tauri_plugin_deep_link::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(check)
         .manage(appupdate::AppUpdate::default())
@@ -275,17 +276,15 @@ pub fn run() {
             let svc = Service::new(cfg_path);
             app.manage(Arc::clone(&svc));
             show_main(&h);
+            // ME Hub からのリンク（mestudio://open?...）：画面を前に出す（どのカットを開くかは画面が読む）
+            let h1 = h.clone();
+            app.deep_link().on_open_url(move |_| show_main(&h1));
             if h.state::<Option<SelfCheck>>().is_some() {
                 return Ok(()); // self-check のときは本体を見ない
             }
             let h2 = h.clone();
             svc.on_status(move |s| {
                 let _ = h2.emit_to("main", "studio://status", s);
-            });
-            let h3 = h.clone();
-            svc.on_job(move |job| {
-                let (title, body) = service::job_message(job);
-                let _ = h3.notification().builder().title(title).body(body).show();
             });
             svc.spawn();
             Ok(())

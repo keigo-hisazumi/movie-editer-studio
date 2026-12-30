@@ -230,6 +230,11 @@ export class Home {
   }
 
   /** 一覧に戻る */
+  /** つなぐ本体の URL を変える（ME Hub からのリンクで来たとき）。次の reload でつなぎ直して覚える */
+  setServeUrl(url: string): void {
+    this.url.value = url;
+  }
+
   closePanels(): void {
     if (this.panelOpen) this.showPanel(null);
   }
