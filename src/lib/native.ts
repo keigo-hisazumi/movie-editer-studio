@@ -1,12 +1,11 @@
 /**
- * アプリ（Tauri の Rust 側、src-tauri/src/lib.rs）に頼むこと：serve への HTTP・本体の見張り（つなぐ先・合言葉・つながっているか）・
- * 本体を動かす API（合言葉付き）・studio 自身の更新・記録の書き込み・self-check。studio は本体を動かさない（つなぐだけ）。
+ * アプリ（Tauri の Rust 側、src-tauri/src/lib.rs）に頼むこと：serve への HTTP・studio 自身の更新・ME Hub を開く・
+ * 記録の書き込み・self-check。studio は本体を動かさない（つなぐだけ。本体の見張り・準備・設定は ME Hub）。
  *
  * serve は CORS のヘッダーを返さないので、API は画面（WebView）の fetch でなく Rust 側から呼ぶ。
  * 動画（<video>）は CORS が要らないので、画面から serve の URL をそのまま読む。
  */
 import { invoke } from '@tauri-apps/api/core';
-import type { DoctorReport, ServeStatus, SetupState, SetupTask } from 'movie-editer-schema';
 
 export interface HttpResponse {
   status: number;
@@ -69,89 +68,25 @@ export async function httpRange(url: string, start: number, len: number, timeout
   return out.buffer.slice(0, n);
 }
 
-/** つなぐ本体の設定（アプリが service.json に置く） */
-export interface ServiceConfig {
-  /** つなぐ本体の URL（既定 http://127.0.0.1:8765） */
-  url: string;
-  /** 本体を動かす API の合言葉を入れてあるか（合言葉そのものは画面に渡さない） */
-  has_key: boolean;
-}
-
-/** serve の /api/status（前の serve には無い項目もある） */
-export type ServeApiStatus = Partial<ServeStatus>;
-
-/** 本体の様子（off はまだ見ていない） */
-export interface ServiceStatus {
-  mode: 'off' | 'connected' | 'disconnected';
-  message: string;
-  api: ServeApiStatus | null;
-}
-
-/** つなぐ本体の URL を決める（アプリが保存して、見張る先を変える） */
-export const setService = (url: string): Promise<ServiceConfig> => invoke('set_service', { url });
-/** 本体を動かす API の合言葉を覚える（空なら忘れる） */
-export const setUpdateKey = (key: string): Promise<ServiceConfig> => invoke('set_update_key', { key });
-export const serviceConfig = async (): Promise<ServiceConfig | null> => (inTauri() ? invoke<ServiceConfig>('service_config') : null);
-export const serviceStatus = async (): Promise<ServiceStatus | null> => (inTauri() ? invoke<ServiceStatus>('service_status') : null);
-/** 本体に起動し直してもらう（依頼の処理中・合言葉が違うなどなら例外（理由）） */
-export const restartServe = (): Promise<void> => invoke('restart_serve');
-
 /** アプリを終わらせる（⌘Q で、保存していない変更を聞いたあと） */
 export const quitApp = (): Promise<void> => invoke('quit_app');
 
-/** 環境の確かめの項目の直し方（movie-editer の `shorts doctor --json` の fix。app は studio 自身の更新） */
-export interface EnvFix {
-  /** auto（本体の shorts setup）・pick_folder・pick_file（選んで本体の shorts setup config に）・manual（本体の Mac で手で）・app */
-  kind: 'auto' | 'pick_folder' | 'pick_file' | 'manual' | 'app';
-  setup?: string;
-  arg?: string;
-  help?: string;
-  url?: string;
-  command?: string;
-}
-
-/** 環境の確かめの項目（movie-editer-schema の DoctorItem。studio 自身の更新の項目も同じ形） */
-export interface EnvItem {
+/** studio 自身の更新を確かめた結果（Rust の appupdate.rs の item。warn なら新しい版がある） */
+export interface AppUpdateItem {
   id: string;
   title: string;
   status: 'ok' | 'missing' | 'warn' | 'error' | 'skip';
-  required: boolean;
   detail: string;
-  fix?: EnvFix | null;
-  waiting?: boolean;
 }
 
-/** 本体の API を合言葉付きで呼んで JSON を読む。HTTP のエラーは本体の理由で例外 */
-async function bodyJson<T>(method: string, path: string, body?: unknown): Promise<T> {
-  const r = await invoke<HttpResponse>('body_call', { method, path, body: body === undefined ? null : JSON.stringify(body) });
-  let data: unknown = null;
-  try {
-    data = JSON.parse(r.body);
-  } catch {
-    // 前の本体（API 3 まで）は HTML の 404 を返す
-  }
-  if (r.status >= 400) {
-    const err = (data as { error?: string } | null)?.error;
-    throw new Error(err ?? (r.status === 404 ? '本体が古いので使えません（movie-editer を更新してください）' : `HTTP ${r.status}`));
-  }
-  return data as T;
-}
-
-/** 本体が自分で確かめた環境（GET /api/service/doctor）。recheck なら確かめ直しを頼む（POST。すぐ返る） */
-export const bodyDoctor = (recheck = false): Promise<DoctorReport> =>
-  recheck ? bodyJson('POST', '/api/service/doctor', {}) : bodyJson('GET', '/api/service/doctor');
-/** 本体のいま・最後の準備（GET /api/service/setup） */
-export const bodySetupState = (): Promise<SetupState> => bodyJson('GET', '/api/service/setup');
-/** 本体に準備（shorts setup <item>）を頼む。config だけ args（["--bgm-dir", "/path"] など）を取る */
-export const bodySetup = (item: string, args: string[] = []): Promise<SetupTask> =>
-  bodyJson('POST', '/api/service/setup', args.length ? { item, args } : { item });
-
-/** studio 自身の新しい版を確かめる（Releases の latest.json）。「準備」の項目の形 */
-export const appUpdateCheck = (): Promise<EnvItem> => invoke<EnvItem>('app_update_check');
+/** studio 自身の新しい版を確かめる（Releases の latest.json） */
+export const appUpdateCheck = (): Promise<AppUpdateItem> => invoke<AppUpdateItem>('app_update_check');
 /** studio 自身の新しい版（確かめたもの）を入れてアプリを起動し直す（成功すると戻らない） */
 export const installAppUpdate = (): Promise<void> => invoke('app_update_install');
 /** 作ったショートの Premiere のプロジェクト・https の URL を開く */
 export const openExternal = (target: string): Promise<void> => invoke('open_external', { target });
+/** ME Hub を開く（入っていなければ例外（理由）） */
+export const openHub = (): Promise<void> => invoke('open_hub');
 
 /** 思わぬエラーを記録に書く。記録の場所を返す */
 export async function writeLog(title: string, text: string): Promise<string> {

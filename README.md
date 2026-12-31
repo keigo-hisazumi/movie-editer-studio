@@ -4,25 +4,15 @@ movie-editer の AI が作ったカットと字幕を人がフレーム単位で
 
 ## 主な機能
 
+- **カットと字幕を直す画面だけのアプリ**。一覧（元動画・出力一覧・学習・依頼）・「準備」・設定（本体の URL・合言葉・素材のフォルダ）・本体の見張り・依頼が終わった通知は、メニューバーに常駐する [ME Hub](https://github.com/keigo-hisazumi/movie-editer-hub) にある（2026-12-31 に移した）
+  - カットは ME Hub の一覧・動画のページの「開く」から開く。ME Hub からのリンク（`mestudio://open?video=<動画名>&topic=<番号>&serve=<本体の URL>`）でそのカットを開く（閉じていれば起動する）。リンクの本体の URL を覚え、次からもその本体につなぐ（前に覚えた本体と違えば確かめてから変える）
+  - studio だけを起動したときは、前に開いたカットを開く。無い・開けないときは「ME Hub からカットを開いてください」と「ME Hub を開く」ボタンを出す
+  - 編集画面の左上の「閉じる」で studio を閉じる（編集中なら聞く）。閉じる・⌘Q でも終わる。終了・更新しても本体は止まらない
+  - 右上の「設定」で、再生のやり方（WebCodecs・標準。次に開いたときから）とつまみの音（`Shift+S` でも切り替え）を変える
+  - 起動したときに Releases の「最新版」の `latest.json` を読み、studio の新しい版があれば上に 1 行出す。「更新する」を押したときだけ、署名を確かめてから入れてアプリを起動し直す（勝手には入れない）
 - **本体（movie-editer の serve）につなぐだけ**。本体は studio と分けて、1 台の Mac に `shorts setup service` で常駐させる（スリープ止め・環境の確かめ・更新も本体が自分でする）。studio は本体を起動も停止もしない
-  - studio は普通のアプリ（メニューバーに常駐しない・ログイン時に起動しない）。閉じる・⌘Q で終わる（編集中なら聞く）。終了・更新しても本体は止まらない
-  - 前の版で作ったログイン時の起動（`~/Library/LaunchAgents/ME Studio.plist`・`movie-editer studio.plist`）は、起動したときに消す
-  - 本体の様子（つながっているか・どの Mac か・外付けのドライブを待っているか・処理中の依頼）を見る。つながらなくなったら知らせ、つながったら一覧を読み直す
-  - 依頼が終わった通知は出さない（メニューバーに常駐する ME Hub（movie-editer-hub）が出す）
-  - ME Hub からのリンク（`mestudio://open?video=<動画名>&topic=<番号>&serve=<本体の URL>`）でそのカットを開く（閉じていれば起動する）。本体の URL が今と違えば確かめてから変え、次からもその本体につなぐ
-  - 「serve を再起動」・「準備」の直す・素材のフォルダを変えるは、合言葉を付けて本体に頼む（依頼の処理中は断られる）。同じ Mac の本体なら合言葉（`~/.config/shorts/update-key`）をアプリが読む。ほかの Mac の本体なら「設定」の「合言葉」に入れる（アプリの設定フォルダの `service.json` に、自分だけが読める形で置く）
-  - 本体とデータの形の版が合わなければ、どちらを更新すればよいかを出す
-  - 素材のフォルダを変える・フォルダを選んで直す・作ったショートを Premiere で開くのは、本体のある Mac でする（パスがその Mac のものなので）
-- **「準備」：本体が確かめた環境と更新を見て、直すのを本体に頼む**（上の「準備」で開く。一覧と入れ替わる）
-  - 本体が起動の後・少し後（詳しく）・1 日 1 回に `shorts doctor` で確かめた結果を出す（`/api/service/doctor`）。「確かめ直す」で確かめ直してもらう
-  - 項目ごとのボタンで、本体に `shorts setup <項目>` を頼み、進み具合を出す（`/api/service/setup`）。仮想環境・設定・更新などで本体が起動し直すときは、つながるまで待って読み直す。手でやること（GitHub と Claude Code のログイン・フルディスクアクセスなど）はやり方を出す
-  - 足りないもの・更新があれば一覧の上に知らせを出す
-  - studio 自身も Releases の「最新版」の `latest.json` を読み、新しい版があれば「準備」に「studio（このアプリ）」の項目を出す。「更新する」を押したときだけ、署名を確かめてから入れてアプリを起動し直す（勝手には入れない）
-  - 出力フォルダを変えるときは、本体がいまの中身を新しい所に写してから変える（前のものは消さない。新しい所が空のまま変えると、ビューアから動画が消えてしまうため）
-- **ホームはビューア（movie-editer-viewer）と同じ画面**（ビューアのコードと見た目をそのまま使う。データは Firestore でなく serve の `/api/viewer/*`・`/api/sources`・`/api/jobs` から。前の serve では「準備」で movie-editer を更新するよう出す）
-  - 一覧：元動画（フォルダごと。「トピックを作る」）・出力一覧・学習。動画名で動画のページへ
-  - 動画のページ：トピック（チェックして「カットを作る」、微調整したものは「学習させる」）・カット・学習・依頼。カットのあるトピックとカットのカードの「開く」で編集画面へ（Premiere への書き出し・ショート作りもそこから）
-  - 依頼はビューアから出したものも出る。待ちの依頼は「取り消す」。処理中は 3 秒、ほかは 10 秒ごとに見て、終わったら（と 30 秒ごとに）読み直す。上の「準備」で準備の画面、「設定」で設定の画面（接続・再生のやり方・つまみの音・素材のフォルダ。一覧と入れ替わり、「一覧へ」か Esc で戻る）
+  - studio は普通のアプリ（メニューバーに常駐しない・ログイン時に起動しない）。前の版で作ったログイン時の起動（`~/Library/LaunchAgents/ME Studio.plist`・`movie-editer studio.plist`）は、起動したときに消す
+  - 作ったショートを Premiere で開くのは、本体のある Mac でする（パスがその Mac のものなので）
 - 元動画を見ながら、ショート（外した所を飛ばす）と元動画（そのまま。トピックの範囲（カット前の区間の前後 30 秒まで）の終わりで止まる）の 2 通りで再生する。ショートは編集ソフトと同じく区間の切れ目で止まらずにつなぐ（音はトピックの区間の音声を先に読んで切れ目ぴったりに並べて鳴らし、映像は 2 つの動画を入れ替える。音声は serve の `/audio` から。前の serve には無いので、そのときは動画の音で再生する。音声を読めなかったときは読み直し、それでも読めなければ次に再生したときに読み直す。読み終わる前に再生したときは、読めた所から音が出る。音の出力が動かないとき（出力の機器が変わった・スリープから戻った後など）は作り直す）
 - 動画編集ソフトのようなタイムライン（目盛り・字幕・映像・音声の波形）で、区間と字幕の長さをドラッグで変える
 - 区間と字幕の分割・削除、字幕の文字の直し・分ける・つなぐ・足す
@@ -38,7 +28,7 @@ GitHub の Releases の「[最新版](https://github.com/keigo-hisazumi/movie-ed
 
 1 回展開するとアプリが出てきます（Safari では自動で展開されます）。署名していないので、初回は右クリック ▸ 開くで開きます。Windows 版は使わないので書き出していません。
 
-一度入れた後（自動更新の入った版から）は、ダウンロードし直さなくても「準備」の画面の「更新する」で新しい版に上げられます。版は `tauri.conf.json` の「メジャー.マイナー」と書き出しの CI の実行番号（例 `0.2.123`）。更新ファイルは更新用の鍵で署名していて（公開鍵は `tauri.conf.json` の `plugins.updater.pubkey`、秘密鍵は GitHub の Secrets `TAURI_SIGNING_PRIVATE_KEY`・`TAURI_SIGNING_PRIVATE_KEY_PASSWORD`）、アプリは署名の合わないものを入れません。
+一度入れた後（自動更新の入った版から）は、ダウンロードし直さなくても、上に出る知らせの「更新する」で新しい版に上げられます。版は `tauri.conf.json` の「メジャー.マイナー」と書き出しの CI の実行番号（例 `0.2.123`）。更新ファイルは更新用の鍵で署名していて（公開鍵は `tauri.conf.json` の `plugins.updater.pubkey`、秘密鍵は GitHub の Secrets `TAURI_SIGNING_PRIVATE_KEY`・`TAURI_SIGNING_PRIVATE_KEY_PASSWORD`）、アプリは署名の合わないものを入れません。
 
 名前を「ME Studio」に変えたときのこと：
 
@@ -50,11 +40,8 @@ GitHub の Releases の「[最新版](https://github.com/keigo-hisazumi/movie-ed
 ## 使い方
 
 1. movie-editer でトピックのカットを作る（`/cut`。波形も作られる）。アプリは元動画（`topic_XX/cut.json` の場所）をそのまま再生する
-2. 本体を常駐させ、アプリからつなぐ
-   - 本体の Mac：movie-editer のフォルダで `.venv/bin/python -m shorts setup service` を一度実行する（ログイン時に本体が起動し、落ちたら起動し直す）。studio は URL `http://127.0.0.1:8765` のままでつながる
-   - 別の Mac：本体を常駐させた Mac の URL（例 `http://<名前>.local:8765`。`setup service` の終わりに出る）を「設定」の「serve の URL」に入れ、合言葉も入れる。movie-editer・Homebrew などは要らない。初めてのとき、macOS がローカルネットワークを使う許可を聞く
-   - 前の版で studio が本体を動かしていた Mac は、studio を更新した後に `shorts setup service` を実行する（本体が動いていない間は studio からつながらない。ターミナルで serve を動かしているなら「準備」の「本体の常駐（LaunchAgent）」から入れてもよい）
-3. トピックをダブルクリックで開いて直し、保存する（`topic_XX/edit.json` の新しい版になる。前の版は `topic_XX/edits/` に残る。ほかで保存されていたら保存せずに知らせる）
+2. 本体を常駐させ（本体の Mac の movie-editer のフォルダで `.venv/bin/python -m shorts setup service` を一度）、ME Hub からつなぐ（本体の URL・合言葉は ME Hub の「設定」に入れる）
+3. ME Hub の一覧でカットの「開く」を押すと、studio でそのカットが開く。直して保存する（`topic_XX/edit.json` の新しい版になる。前の版は `topic_XX/edits/` に残る。ほかで保存されていたら保存せずに知らせる）
 4. 直し終わったら「ショートを作る」を押す（movie-editer の `shorts short <動画パス> <トピックID>` と同じ。効果音・画像を Claude Code に決めてもらうときは serve の依頼になり、終わるのを待つ。Premiere を開き、movie-editer-premiere のパネルを入れておく）
 
 ## 動画が再生できないとき
@@ -75,7 +62,7 @@ GitHub の Releases の「[最新版](https://github.com/keigo-hisazumi/movie-ed
 
   （「更新する」で ME Studio に上げたアプリは `/Applications/movie-editer studio.app` のままなので、その名前で）
 
-- 一覧からトピックを開けないなど思わぬエラーは、理由を画面に出し、記録にも書く（`~/Library/Logs/ME Studio.log`。画面に場所が出る）
+- カットを開けないなど思わぬエラーは、理由を画面に出し、記録にも書く（`~/Library/Logs/ME Studio.log`。画面に場所が出る）
 
 ## 操作
 
@@ -122,7 +109,8 @@ cd src-tauri && cargo test && cargo clippy --all-targets   # アプリ側のテ�
 
 ```text
 src/
-  main.ts            一覧と編集画面の切り替え・閉じる前の確かめ・思わぬエラーの記録
+  main.ts            起動（リンク・前に開いたカット）・閉じる前の確かめ
+  app.ts             カットを開く・開くカットが無いときの画面・設定・更新の知らせ・思わぬエラーの記録
   selfcheck.ts       --self-check（書き出したアプリで動画を再生できるか）
   editor/editor.ts   編集画面（再生・字幕の一覧・キー・保存・書き出し）
   editor/track.ts    下のタイムライン（canvas）
@@ -132,15 +120,11 @@ src/
   lib/api.ts         serve の API
   lib/native.ts      Rust 側に頼むこと
   lib/link.ts        ME Hub からのリンク（mestudio://）を読む・最後に開いたカットを覚える
-  ui/home.ts         ホーム（設定（接続・再生）・本体の様子と、ビューアと同じ一覧）
-  ui/prepare.ts      「準備」の画面（本体が確かめた項目と、本体に直すのを頼むボタン）
-  ui/pages.ts        ビューアと同じ一覧・動画のページ（movie-editer-viewer の描画を使う）と、依頼を出す・取り消す・開く
-  ui/scope-css.ts    ビューアの style.css をホームの中だけに効かせる
+  ui/dialogs.ts      画面の中に出す知らせ・確かめ
 src-tauri/
   src/lib.rs         serve への HTTP・終わる・リンクで前に出す・記録・self-check の入口・前のログイン時の起動を消す
-  src/service.rs     本体の見張り（/api/status）と設定（service.json：URL・合言葉）・合言葉を付けて本体に頼む
   src/appupdate.rs   studio 自身の更新（tauri updater）
-  src/open.rs        Premiere のプロジェクト・https を開く
+  src/open.rs        Premiere のプロジェクト・https・ME Hub を開く
   src/selfcheck.rs   self-check の HTTP サーバー（Range 対応）
   tauri.conf.json    アプリの設定（ウィンドウ・CSP・書き出し）
   Info.plist         書き出すときに足す Mac の設定（ローカルネットワークを使う理由・LAN の中の http）
