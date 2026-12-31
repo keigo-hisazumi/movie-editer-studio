@@ -45,6 +45,11 @@
     }
   },
   "plugins": {
+    "deep-link": {
+      "desktop": {
+        "schemes": ["mestudio"]
+      }
+    },
     "updater": {
       "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEZBNzUyRTNEQTU2MzQzMjAKUldRZ1EyT2xQUzUxK2pvSG1ZMjdSaHZOREd1OW9BVWhPOXdEK2FvZlhBYlZ4aWFOK1lNYTZYeDkK",
       "endpoints": [

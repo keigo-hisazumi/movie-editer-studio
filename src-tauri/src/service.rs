@@ -5,7 +5,7 @@
 //!
 //! - 設定（つなぐ本体の URL・合言葉）はアプリの設定フォルダの service.json に置く（合言葉があるので自分だけが読める形）
 //! - 2 秒ごとに本体の `/api/status` を見て、つながっているか（mode: connected・disconnected）を画面に知らせる
-//! - 依頼が終わったら通知を出す（画面を開いている間だけ。同じ Mac の本体で、本体が通知を出すなら出さない）
+//! - 依頼が終わった通知は出さない（ME Hub が出す。2026-12-31 に分けた）
 //! - 本体を動かす API（起動し直す・準備）は合言葉を付けて呼ぶ（`body_call`）。同じ Mac の本体で設定に合言葉が無ければ、
 //!   本体の合言葉のファイルを読む
 
@@ -122,62 +122,7 @@ pub struct Status {
     pub api: Option<Value>,
 }
 
-/// いちばん最後に終わった依頼が、前に見たものから変わっていればそれ
-pub fn newly_finished(prev: &Option<String>, api: &Value) -> Option<Value> {
-    let last = api.get("jobs")?.get("last")?;
-    let id = last.get("id")?.as_str()?;
-    let key = format!("{id}:{}", last.get("finished").and_then(Value::as_str).unwrap_or(""));
-    if prev.as_deref() == Some(key.as_str()) {
-        return None;
-    }
-    Some(last.clone())
-}
-
-/// serve（movie-editer の shorts/notify.py）がこの依頼の通知を自分で出すか（`GET /api/status` の `notify`）。
-/// 前の serve は `notify` を返さないので、そのときは studio が出す
-pub fn serve_notifies(api: &Value, job: &Value) -> bool {
-    let key = if job.get("status").and_then(Value::as_str) == Some("error") { "error" } else { "done" };
-    api.get("notify").and_then(|n| n.get(key)).and_then(Value::as_bool).unwrap_or(false)
-}
-
-pub fn job_key(job: &Value) -> String {
-    format!(
-        "{}:{}",
-        job.get("id").and_then(Value::as_str).unwrap_or(""),
-        job.get("finished").and_then(Value::as_str).unwrap_or("")
-    )
-}
-
-/// 依頼の通知の (題, 本文)
-pub fn job_message(job: &Value) -> (String, String) {
-    let name = job.get("video").and_then(Value::as_str).unwrap_or("");
-    let name = Path::new(name).file_stem().and_then(|s| s.to_str()).unwrap_or(name);
-    let what = match job.get("action").and_then(Value::as_str).unwrap_or("") {
-        "topics" => "トピック".to_string(),
-        "cut" => "カット".to_string(),
-        "learn" => "学習".to_string(),
-        "short" => "ショート".to_string(),
-        "scan" => "一覧の更新".to_string(),
-        "voice" => "声の作り直し".to_string(),
-        a => a.to_string(),
-    };
-    let topics = job
-        .get("topics")
-        .and_then(Value::as_array)
-        .map(|t| t.iter().filter_map(Value::as_i64).map(|n| n.to_string()).collect::<Vec<_>>().join("・"))
-        .filter(|s| !s.is_empty())
-        .map(|s| format!("（{s}）"))
-        .unwrap_or_default();
-    if job.get("status").and_then(Value::as_str) == Some("error") {
-        let err = job.get("error").and_then(Value::as_str).unwrap_or("").lines().next().unwrap_or("").to_string();
-        (format!("{name} の{what}{topics}が失敗しました"), err)
-    } else {
-        (format!("{name} の{what}{topics}ができました"), String::new())
-    }
-}
-
 type Listener = Box<dyn Fn(&Status) + Send + Sync>;
-type JobListener = Box<dyn Fn(&Value) + Send + Sync>;
 
 pub struct Service {
     config_path: PathBuf,
@@ -185,7 +130,6 @@ pub struct Service {
     status: Mutex<Status>,
     stopping: AtomicBool,
     on_status: Mutex<Option<Listener>>,
-    on_job: Mutex<Option<JobListener>>,
 }
 
 impl Service {
@@ -197,16 +141,11 @@ impl Service {
             status: Mutex::new(Status { mode: "off".into(), ..Default::default() }),
             stopping: AtomicBool::new(false),
             on_status: Mutex::new(None),
-            on_job: Mutex::new(None),
         })
     }
 
     pub fn on_status(&self, f: impl Fn(&Status) + Send + Sync + 'static) {
         *self.on_status.lock().unwrap() = Some(Box::new(f));
-    }
-
-    pub fn on_job(&self, f: impl Fn(&Value) + Send + Sync + 'static) {
-        *self.on_job.lock().unwrap() = Some(Box::new(f));
     }
 
     pub fn config(&self) -> ServiceConfig {
@@ -306,32 +245,14 @@ impl Service {
         std::thread::Builder::new().name("body-watch".into()).spawn(move || me.run()).expect("見張りを始められません");
     }
 
-    /// 終わった依頼を知らせる（最初に見たものは前に終わったものなので知らせない。同じ Mac の本体が出すなら出さない）
-    fn notice_job(&self, api: &Value, here: bool, last_job: &mut Option<String>, first_api: &mut bool) {
-        if let Some(job) = newly_finished(last_job, api) {
-            let key = job_key(&job);
-            if !*first_api && !(here && serve_notifies(api, &job)) {
-                if let Some(f) = self.on_job.lock().unwrap().as_ref() {
-                    f(&job);
-                }
-            }
-            *last_job = Some(key);
-        }
-        *first_api = false;
-    }
-
     fn run(&self) {
         let mut target = String::new();
         let mut misses = 0u32;
-        let mut last_job: Option<String> = None;
-        let mut first_api = true;
         while !self.stopping.load(Ordering::SeqCst) {
             let cfg = self.config();
             let base = cfg.target();
             if base != target {
                 target = base.clone();
-                last_job = None;
-                first_api = true;
                 misses = 0;
             }
             let api = Self::fetch(&base, BODY_TIMEOUT);
@@ -342,9 +263,6 @@ impl Service {
             if api.is_some() || misses >= MISS_LIMIT || self.status().mode != "connected" {
                 let (mode, message) = if api.is_some() { ("connected", String::new()) } else { ("disconnected", format!("{base} の本体につながりません")) };
                 let api = api.filter(|a| !a.is_null());
-                if let Some(a) = &api {
-                    self.notice_job(a, cfg.body_here(), &mut last_job, &mut first_api);
-                }
                 self.set_status(Status { mode: mode.into(), message, api });
             }
             std::thread::sleep(TICK);
@@ -477,22 +395,6 @@ mod tests {
     }
 
     #[test]
-    fn jobs_of_body_on_other_mac_are_always_noticed() {
-        let (svc, dir) = service_with("notice", &ServiceConfig::default());
-        let got = Arc::new(Mutex::new(Vec::new()));
-        let g = Arc::clone(&got);
-        svc.on_job(move |j| g.lock().unwrap().push(j["id"].as_str().unwrap().to_string()));
-        let api = |id: &str| json!({"notify": {"done": true, "error": true}, "jobs": {"last": {"id": id, "status": "done"}}});
-        let (mut last, mut first) = (None, true);
-        svc.notice_job(&api("a"), false, &mut last, &mut first); // 最初に見たものは知らせない
-        svc.notice_job(&api("b"), false, &mut last, &mut first); // 本体の通知は本体のある Mac に出るので、こちらでも出す
-        svc.notice_job(&api("b"), false, &mut last, &mut first);
-        svc.notice_job(&api("c"), true, &mut last, &mut first); // 同じ Mac なら本体が出す
-        assert_eq!(*got.lock().unwrap(), vec!["b"]);
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
     fn body_call_sends_key() {
         let (url, rx) = fake_body(vec![(202, "{}".into()), (409, r#"{"error": "処理中です"}"#.into()), (202, r#"{"id": "t"}"#.into())]);
         let c = ServiceConfig { url, update_key: " abcde-fghij ".into(), ..Default::default() };
@@ -513,18 +415,5 @@ mod tests {
         .unwrap();
         assert!(svc.restart_body().unwrap_err().contains("合言葉")); // つなぐ前に知らせる
         let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn finished_job_is_noticed_once() {
-        let api = json!({"jobs": {"last": {"id": "a", "finished": "t1", "action": "cut", "video": "m/20261017.mp4", "topics": [3, 5], "status": "done"}}});
-        let job = newly_finished(&None, &api).unwrap();
-        assert!(newly_finished(&Some(job_key(&job)), &api).is_none());
-        assert_eq!(job_message(&job).0, "20261017 のカット（3・5）ができました");
-        let err = json!({"id": "b", "action": "topics", "video": "x.mp4", "status": "error", "error": "失敗した\n詳しく"});
-        assert!(!serve_notifies(&json!({}), &err));
-        assert!(serve_notifies(&json!({"notify": {"done": false, "error": true}}), &err));
-        assert!(!serve_notifies(&json!({"notify": {"done": false, "error": true}}), &api["jobs"]["last"]));
-        assert_eq!(job_message(&err), ("x のトピックが失敗しました".to_string(), "失敗した".to_string()));
     }
 }

@@ -8,7 +8,8 @@ movie-editer の AI が作ったカットと字幕を人がフレーム単位で
   - studio は普通のアプリ（メニューバーに常駐しない・ログイン時に起動しない）。閉じる・⌘Q で終わる（編集中なら聞く）。終了・更新しても本体は止まらない
   - 前の版で作ったログイン時の起動（`~/Library/LaunchAgents/ME Studio.plist`・`movie-editer studio.plist`）は、起動したときに消す
   - 本体の様子（つながっているか・どの Mac か・外付けのドライブを待っているか・処理中の依頼）を見る。つながらなくなったら知らせ、つながったら一覧を読み直す
-  - ほかの Mac の本体なら、依頼が終わった通知はこの Mac にも出す（本体の通知は本体の Mac にしか出ないため）。同じ Mac の本体なら、本体の通知に任せる
+  - 依頼が終わった通知は出さない（メニューバーに常駐する ME Hub（movie-editer-hub）が出す）
+  - ME Hub からのリンク（`mestudio://open?video=<動画名>&topic=<番号>&serve=<本体の URL>`）でそのカットを開く（閉じていれば起動する）。本体の URL が今と違えば確かめてから変え、次からもその本体につなぐ
   - 「serve を再起動」・「準備」の直す・素材のフォルダを変えるは、合言葉を付けて本体に頼む（依頼の処理中は断られる）。同じ Mac の本体なら合言葉（`~/.config/shorts/update-key`）をアプリが読む。ほかの Mac の本体なら「設定」の「合言葉」に入れる（アプリの設定フォルダの `service.json` に、自分だけが読める形で置く）
   - 本体とデータの形の版が合わなければ、どちらを更新すればよいかを出す
   - 素材のフォルダを変える・フォルダを選んで直す・作ったショートを Premiere で開くのは、本体のある Mac でする（パスがその Mac のものなので）
@@ -130,13 +131,14 @@ src/
   lib/timeline.ts    区間と字幕のフレームの計算（movie-editer の shorts/edit.py と同じ数え方）
   lib/api.ts         serve の API
   lib/native.ts      Rust 側に頼むこと
+  lib/link.ts        ME Hub からのリンク（mestudio://）を読む・最後に開いたカットを覚える
   ui/home.ts         ホーム（設定（接続・再生）・本体の様子と、ビューアと同じ一覧）
   ui/prepare.ts      「準備」の画面（本体が確かめた項目と、本体に直すのを頼むボタン）
   ui/pages.ts        ビューアと同じ一覧・動画のページ（movie-editer-viewer の描画を使う）と、依頼を出す・取り消す・開く
   ui/scope-css.ts    ビューアの style.css をホームの中だけに効かせる
 src-tauri/
-  src/lib.rs         serve への HTTP・終わる・通知・記録・self-check の入口・前のログイン時の起動を消す
-  src/service.rs     本体の見張り（/api/status・依頼が終わったか）と設定（service.json：URL・合言葉）・合言葉を付けて本体に頼む
+  src/lib.rs         serve への HTTP・終わる・リンクで前に出す・記録・self-check の入口・前のログイン時の起動を消す
+  src/service.rs     本体の見張り（/api/status）と設定（service.json：URL・合言葉）・合言葉を付けて本体に頼む
   src/appupdate.rs   studio 自身の更新（tauri updater）
   src/open.rs        Premiere のプロジェクト・https を開く
   src/selfcheck.rs   self-check の HTTP サーバー（Range 対応）
