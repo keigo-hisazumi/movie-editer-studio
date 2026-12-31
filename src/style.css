@@ -90,175 +90,6 @@ input {
   padding: 5px 7px;
 }
 
-/* ---------------------------------------------------------------- 一覧（ホーム）
- * 見た目はビューア（movie-editer-viewer の style.css を .vw の中だけに効くようにしたもの。pages.ts の installViewerCss）。
- * ここには studio だけの所（接続の設定・知らせ・常駐の様子）を書く */
-
-.home {
-  height: 100%;
-  overflow: auto;
-  color-scheme: dark;
-}
-
-.vw header .user button {
-  margin: 0;
-}
-
-.vw button:hover:not(:disabled) {
-  background: var(--chip);
-}
-
-/* ホームの「削除」（ボツにしたカットをゴミ箱へ）。並ぶ「開く」より目立たせず、赤い文字にする */
-.vw button.danger {
-  background: transparent;
-  border-color: #c62828;
-  color: #ef5350;
-}
-
-.vw button.danger:hover:not(:disabled) {
-  background: #c62828;
-  color: #fff;
-}
-
-.vw button.primary:hover:not(:disabled) {
-  background: var(--accent);
-  filter: brightness(1.1);
-}
-
-.vw input[type='checkbox'] {
-  padding: 0;
-  accent-color: var(--accent);
-}
-
-/* 設定の画面（上の「設定」で一覧と入れ替える） */
-.vw .conn {
-  margin: 4px 0 16px;
-}
-
-.vw .conn[hidden] {
-  display: none;
-}
-
-.vw .conn-head {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  max-width: 720px;
-  margin: 0 0 12px;
-}
-
-.vw .conn-head h2 {
-  margin: 0;
-  font-size: 18px;
-}
-
-.vw .conn-head .grow {
-  flex: 1;
-}
-
-/* 設定の画面を開いているとき、上の「設定」を押したままに見せる */
-.vw header .user button.on {
-  background: var(--chip);
-  border-color: var(--accent);
-}
-
-.vw .settings {
-  display: grid;
-  grid-template-columns: max-content 1fr;
-  gap: 8px 12px;
-  align-items: center;
-  max-width: 720px;
-  font-size: 13px;
-}
-
-.vw .settings .row {
-  display: flex;
-  gap: 6px;
-}
-
-.vw .settings [hidden] {
-  display: none;
-}
-
-.vw .play-settings {
-  margin-top: 10px;
-}
-
-.vw .settings .row {
-  align-items: center;
-}
-
-.vw .settings select {
-  font: inherit;
-  padding: 5px 8px;
-  border-radius: 6px;
-  border: 1px solid var(--line);
-  background: var(--card);
-  color: var(--fg);
-}
-
-.vw .settings label.check {
-  display: flex;
-  gap: 6px;
-  align-items: center;
-}
-
-.vw .settings input[type='checkbox'] {
-  flex: none;
-  padding: 0;
-}
-
-.vw .settings input {
-  flex: 1;
-  font: inherit;
-  padding: 5px 8px;
-  border-radius: 6px;
-  border: 1px solid var(--line);
-  background: var(--card);
-  color: var(--fg);
-}
-
-.vw .status,
-.vw .service {
-  font-size: 13px;
-  color: var(--muted);
-  margin: 0 0 4px;
-}
-
-.vw .status.error {
-  color: var(--warn);
-  font-weight: 600;
-  white-space: pre-wrap;
-  user-select: text;
-}
-
-.vw .service {
-  display: flex;
-  gap: 8px;
-  align-items: center;
-}
-
-.vw .service.warn {
-  color: var(--warn);
-}
-
-.vw .notice {
-  display: flex;
-  gap: 10px;
-  align-items: center;
-  padding: 6px 10px;
-  margin: 0 0 8px;
-  border: 1px solid var(--accent);
-  border-radius: 8px;
-  color: var(--accent);
-  font-size: 13px;
-}
-
-.vw .notice.error {
-  border-color: var(--warn);
-  color: var(--warn);
-}
-
 /* ---------------------------------------------------------------- 編集画面 */
 
 .editor {
@@ -688,159 +519,56 @@ table.caps {
   margin-top: 12px;
 }
 
-/* ---------------------------------------------------------------- 準備 */
+/* ---------------------------------------------------------------- 開くカットが無いときの画面・更新の知らせ・設定 */
 
-.notice {
-  display: flex;
-  gap: 10px;
-  align-items: center;
-  padding: 6px 10px;
-  border: 1px solid var(--warn);
-  border-radius: 6px;
-  color: var(--warn);
-}
-
-.notice.error {
-  border-color: var(--error);
-  color: var(--error);
-}
-
-.prepare {
+.start {
+  height: 100%;
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  margin: 4px 0 16px;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  text-align: center;
+  padding: 24px;
 }
 
-.prepare[hidden] {
-  display: none;
-}
-
-.prepare h2 {
+.start h1 {
+  font-size: 18px;
   margin: 0;
-  font-size: 16px;
 }
 
-.prepare h3 {
-  margin: 10px 0 4px;
-  font-size: 12px;
+.start p {
+  margin: 0;
   color: var(--muted);
 }
 
-.prepare .items {
-  background: var(--panel);
-  border: 1px solid var(--line);
-  border-radius: 6px;
-  padding: 4px 12px 10px;
+.start .err {
+  color: var(--warn);
+  white-space: pre-wrap;
 }
 
-.prepare .item {
-  display: grid;
-  grid-template-columns: 18px 220px 1fr max-content;
-  gap: 4px 10px;
-  align-items: start;
-  padding: 5px 0;
-  border-bottom: 1px solid var(--line);
-}
-
-.prepare .item:last-child {
-  border-bottom: none;
-}
-
-.prepare .item .mark {
-  font-weight: bold;
-}
-
-.prepare .item.ok .mark {
-  color: #5cc98a;
-}
-
-.prepare .item.missing .mark,
-.prepare .item.error .mark {
-  color: var(--error);
-}
-
-.prepare .item.warn .mark {
+.update-bar {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  padding: 4px 10px;
+  border-bottom: 1px solid var(--warn);
   color: var(--warn);
 }
 
-.prepare .item .detail {
-  color: var(--muted);
-  white-space: pre-wrap;
-  user-select: text;
-}
-
-.prepare .item .help {
-  grid-column: 2 / -1;
-  background: var(--panel2);
-  border-radius: 5px;
-  padding: 6px 10px;
-}
-
-.prepare .item .help p {
-  margin: 0 0 6px;
-}
-
-.prepare .help .cmd,
-.prepare .help .btns {
-  display: flex;
-  gap: 6px;
-  align-items: center;
-  margin-bottom: 6px;
-}
-
-.prepare .help code {
-  flex: 1;
-  user-select: all;
-  background: #141518;
-  padding: 4px 6px;
-  border-radius: 4px;
-  overflow-x: auto;
-  white-space: nowrap;
-}
-
-.prepare .log {
-  max-height: 220px;
-  overflow: auto;
-  background: #141518;
-  border: 1px solid var(--line);
-  border-radius: 6px;
-  padding: 8px;
-  margin: 0;
-  font-size: 11px;
-  white-space: pre-wrap;
-  user-select: text;
-}
-
-/* 素材のフォルダ（folders.ts）：1 行に 名前・フォルダ・ボタン */
-.vw .folder-settings {
-  display: block;
-  margin-top: 10px;
-}
-
-.vw .folder-settings .row.folder {
+#app.with-update {
   display: grid;
-  grid-template-columns: 14em 1fr auto auto;
-  gap: 6px;
-  align-items: center;
-  margin: 4px 0;
+  grid-template-rows: auto minmax(0, 1fr);
 }
 
-.vw .folder-settings .path {
-  overflow-wrap: anywhere;
+.play-settings {
+  display: grid;
+  gap: 10px;
+  margin-top: 8px;
 }
 
-.vw .folder-settings .path.warn {
-  color: var(--warn, #e0a040);
-}
-
-.vw .folder-settings .image-folders {
+.play-settings label {
   display: flex;
-  flex-wrap: wrap;
-  gap: 4px 14px;
-  margin: 6px 0;
-}
-
-.vw .folder-settings .image-folders label.sub {
-  opacity: 0.8;
+  gap: 8px;
+  align-items: center;
 }

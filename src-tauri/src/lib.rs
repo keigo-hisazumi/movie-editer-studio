@@ -1,26 +1,21 @@
 //! movie-editer-studio のアプリ側（Rust）。画面（src/）から頼まれること：
 //!
-//! studio は本体（movie-editer の serve）を動かさず、つなぐだけ（2026-12-30 に分けた。本体は Mac に単体で常駐し、
-//! スリープを止める・環境を確かめる・準備をするのも本体が自分でする）。メニューバーにも常駐しない（画面を閉じたら終わる）。
+//! studio はカットと字幕を直す画面だけのアプリ（2026-12-31 に一覧・準備・設定・本体の見張りを ME Hub に移した）。
+//! 本体（movie-editer の serve）を動かさず、つなぐだけ。メニューバーにも常駐しない（画面を閉じたら終わる）。
 //!
 //! - serve への HTTP（`http_request`・バイナリは `http_bytes`）：serve は CORS のヘッダーを返さないので、画面の fetch でなくここから呼ぶ
-//! - 本体の見張り（service.rs）：つなぐ本体の URL と合言葉（`set_service`・`set_update_key`・`service_config`）、
-//!   つながっているか（`service_status`、変わると `studio://status`）。依頼が終わった通知は ME Hub が出す（studio は出さない）。
-//!   本体を動かす API（起動し直す `restart_serve`・準備 `body_call`）は合言葉を付けて呼ぶ
 //! - studio 自身の更新（appupdate.rs。`app_update_check`・`app_update_install`）
 //! - ME Hub からのリンク（mestudio://open?video=&topic=&serve=）：画面を前に出す。開くのは画面（src/main.ts の openLink）
-//! - 作ったショートを Premiere で開く（`open_external`、open.rs）
+//! - 作ったショートを Premiere で開く（`open_external`）・ME Hub を開く（`open_hub`）（open.rs）
 //! - 思わぬエラーの記録（`write_log`）：Mac は ~/Library/Logs/ME Studio.log
 //! - self-check（`--self-check [動画]`）：書き出したアプリで動画を再生できるかを CI で確かめる（`self_check_target`・`self_check_done`）
 
 mod appupdate;
 mod open;
 mod selfcheck;
-mod service;
 
 use std::io::Write;
 use std::path::PathBuf;
-use std::sync::Arc;
 use std::time::Duration;
 
 use serde::Serialize;
@@ -29,7 +24,6 @@ use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_deep_link::DeepLinkExt;
 
 use selfcheck::SelfCheck;
-use service::{Service, ServiceView, Status};
 
 pub const APP_NAME: &str = "ME Studio";
 
@@ -112,45 +106,6 @@ fn error_text(status: u16, body: &[u8]) -> String {
         .unwrap_or_else(|| format!("HTTP {status}"))
 }
 
-type Svc = Arc<Service>;
-
-/// つなぐ本体の URL を決める（保存して、見張る先を変える）。空なら同じ Mac の本体（http://127.0.0.1:8765）
-#[tauri::command]
-fn set_service(svc: State<'_, Svc>, url: String) -> Result<ServiceView, String> {
-    svc.update_config(|c| c.url = url.trim().trim_end_matches('/').to_string()).map(Into::into)
-}
-
-/// 本体を動かす API の合言葉を覚える（空なら忘れる）
-#[tauri::command]
-fn set_update_key(svc: State<'_, Svc>, key: String) -> Result<ServiceView, String> {
-    svc.update_config(|c| c.update_key = key.trim().to_string()).map(Into::into)
-}
-
-#[tauri::command]
-fn service_config(svc: State<'_, Svc>) -> ServiceView {
-    svc.config().into()
-}
-
-#[tauri::command]
-fn service_status(svc: State<'_, Svc>) -> Status {
-    svc.status()
-}
-
-/// 本体に起動し直してもらう（処理中・合言葉が違うなどなら、その理由）
-#[tauri::command]
-async fn restart_serve(app: AppHandle) -> Result<(), String> {
-    let svc = Arc::clone(app.state::<Svc>().inner());
-    tauri::async_runtime::spawn_blocking(move || svc.restart_body()).await.map_err(|e| e.to_string())?
-}
-
-/// 本体の API（/api/service/... など）を合言葉付きで呼ぶ（準備を頼むとき）。HTTP のエラーは status で返す
-#[tauri::command]
-async fn body_call(app: AppHandle, method: String, path: String, body: Option<String>) -> Result<HttpResponse, String> {
-    let svc = Arc::clone(app.state::<Svc>().inner());
-    let (status, body) = tauri::async_runtime::spawn_blocking(move || svc.body_call(&method, &path, body)).await.map_err(|e| e.to_string())??;
-    Ok(HttpResponse { status, body })
-}
-
 /// studio 自身の新しい版を確かめる（Releases の latest.json）。「準備」の項目の形で返す
 #[tauri::command]
 async fn app_update_check(app: AppHandle) -> Result<Value, String> {
@@ -167,6 +122,22 @@ async fn app_update_install(app: AppHandle) -> Result<(), String> {
 #[tauri::command]
 fn open_external(target: String) -> Result<(), String> {
     open::open_external(&target)
+}
+
+/// ME Hub を開く（カットは Hub の一覧から開くので、開くカットが無いときの画面のボタン）
+#[tauri::command]
+fn open_hub() -> Result<(), String> {
+    open::open_hub()
+}
+
+/// reqwest（rustls）の暗号の実装を入れる（tauri-plugin-updater が rustls を暗号の実装なしで使うため。Client を作る前に呼ぶ）
+fn tls_init() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    // ring の版は耐量子の鍵交換が無いので deprecated だが、updater がもう ring を使っている（aws-lc-rs は C のビルドが要る）
+    #[allow(deprecated)]
+    ONCE.call_once(|| {
+        let _ = rustls::crypto::ring::default_provider().install_default();
+    });
 }
 
 /// 画面が確かめ終えてから終わる（⌘Q で、保存していない変更を聞いたあと）
@@ -254,7 +225,7 @@ fn self_check_done(app: AppHandle, text: String, ok: bool) {
 }
 
 pub fn run() {
-    service::tls_init();
+    tls_init();
     let args: Vec<String> = std::env::args().collect();
     let check = selfcheck::from_args(&args);
     if cfg!(target_os = "macos") && check.is_none() {
@@ -265,63 +236,39 @@ pub fn run() {
         }
     }
     let app = tauri::Builder::default()
-        .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_deep_link::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(check)
         .manage(appupdate::AppUpdate::default())
         .setup(move |app| {
             let h = app.handle().clone();
-            let cfg_path = h.path().app_config_dir().unwrap_or_else(|_| std::env::temp_dir()).join("service.json");
-            let svc = Service::new(cfg_path);
-            app.manage(Arc::clone(&svc));
             show_main(&h);
             // ME Hub からのリンク（mestudio://open?...）：画面を前に出す（どのカットを開くかは画面が読む）
-            let h1 = h.clone();
-            app.deep_link().on_open_url(move |_| show_main(&h1));
-            if h.state::<Option<SelfCheck>>().is_some() {
-                return Ok(()); // self-check のときは本体を見ない
-            }
-            let h2 = h.clone();
-            svc.on_status(move |s| {
-                let _ = h2.emit_to("main", "studio://status", s);
-            });
-            svc.spawn();
+            app.deep_link().on_open_url(move |_| show_main(&h));
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
             http_request,
             http_bytes,
-            set_service,
-            set_update_key,
-            service_config,
-            service_status,
-            restart_serve,
-            body_call,
             quit_app,
             write_log,
             app_update_check,
             app_update_install,
             open_external,
+            open_hub,
             self_check_target,
             self_check_done
         ])
         .build(tauri::generate_context!())
         .expect("アプリを起動できません");
-    app.run(|app, event| match event {
+    app.run(|app, event| {
         // ⌘Q：画面が開いていれば、保存していない変更を画面に聞いてもらう（画面が quit_app で終わらせる）。
         // 最後の画面を閉じたとき（画面はもう無い）と app.exit（code がある）は、そのまま終わる
-        tauri::RunEvent::ExitRequested { code: None, api, .. } => {
+        if let tauri::RunEvent::ExitRequested { code: None, api, .. } = event {
             if app.get_webview_window("main").is_some() && app.emit_to("main", "studio://quit-requested", ()).is_ok() {
                 api.prevent_exit();
             }
         }
-        tauri::RunEvent::Exit => {
-            if let Some(svc) = app.try_state::<Svc>() {
-                svc.shutdown();
-            }
-        }
-        _ => {}
     });
 }
 

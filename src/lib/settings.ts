@@ -1,6 +1,6 @@
 /**
- * 設定（つなぐ本体の URL）。アプリの WebView の localStorage に置く（この PC だけのもの）。
- * studio は本体を動かさず、つなぐだけ（前の版の repo・connect は読み飛ばす）
+ * 設定（つなぐ本体の URL・再生のやり方・つまみの音）。アプリの WebView の localStorage に置く（この PC だけのもの）。
+ * 本体の URL は人が入れず、ME Hub からのリンクで来たものを覚える（前の版の repo・connect は読み飛ばす）
  */
 export const DEFAULT_PORT = 8765;
 export const DEFAULT_URL = `http://127.0.0.1:${DEFAULT_PORT}`;
@@ -25,6 +25,16 @@ export function loadSettings(): Settings {
     return { serveUrl: s.serveUrl || DEFAULT_URL };
   } catch {
     return { serveUrl: DEFAULT_URL };
+  }
+}
+
+/** 前に覚えた本体の URL（まだ覚えていなければ null） */
+export function savedServeUrl(): string | null {
+  try {
+    const s = JSON.parse(localStorage.getItem(KEY) ?? '{}') as Partial<Settings>;
+    return s.serveUrl || null;
+  } catch {
+    return null;
   }
 }
 

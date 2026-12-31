@@ -1,4 +1,4 @@
-//! 外のもの（作ったショートの Premiere のプロジェクト・https のリンク）を開く（Mac）。ほかのファイルは開かない。
+//! 外のもの（作ったショートの Premiere のプロジェクト・https のリンク・ME Hub）を開く（Mac）。ほかのファイルは開かない。
 
 use std::process::Command;
 
@@ -20,6 +20,22 @@ pub fn open_external(target: &str) -> Result<(), String> {
         t => return Err(format!("開けません：{t}")),
     };
     c.spawn().map(|_| ()).map_err(|e| e.to_string())
+}
+
+/// ME Hub の bundle identifier（movie-editer-hub の src-tauri/tauri.conf.json）
+const HUB_ID: &str = "io.github.keigo-hisazumi.movie-editer-hub";
+
+/// ME Hub を開く（入っていなければ、その理由）
+pub fn open_hub() -> Result<(), String> {
+    if !cfg!(target_os = "macos") {
+        return Err("Mac だけで使えます".into());
+    }
+    let out = Command::new("open").args(["-b", HUB_ID]).output().map_err(|e| e.to_string())?;
+    if out.status.success() {
+        Ok(())
+    } else {
+        Err("ME Hub が見つかりません。ME Hub を入れてください（https://github.com/keigo-hisazumi/movie-editer-hub/releases）".into())
+    }
 }
 
 #[cfg(test)]

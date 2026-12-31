@@ -40,8 +40,10 @@ export interface KeyPress {
 export interface EditorOptions {
   player?: Player;
   dialogs?: Dialogs;
-  /** 「← 一覧」を押した */
-  onBack?: () => void;
+  /** 「閉じる」を押した（studio を閉じる。カットは ME Hub の一覧から開く） */
+  onClose?: () => void;
+  /** 「設定」を押した（再生のやり方・つまみの音） */
+  onSettings?: () => void;
   /** 未保存の変更の有無・版が変わった（ウィンドウの題などに） */
   onDirty?: (dirty: boolean) => void;
   /** 書き出しの後、Premiere のプロジェクトができるのを待つ長さ（ミリ秒）と、見に行く間隔 */
@@ -163,7 +165,7 @@ export class Editor {
     );
     this.timeline.onCaptionEdit = (i) => this.editCaption(i);
 
-    // 上：戻る・題・版・取り消し・保存・書き出し
+    // 上：閉じる・題・版・取り消し・保存・書き出し・設定
     const ui = {
       rev: h('span', { className: 'rev' }),
       summary: h('div', { className: 'summary' }),
@@ -203,7 +205,7 @@ export class Editor {
     const top = h(
       'header',
       { className: 'bar' },
-      button('← 一覧', '一覧へ戻る', () => opts.onBack?.()),
+      button('閉じる', 'ME Studio を閉じる（ほかのカットは ME Hub の一覧から開く）', () => opts.onClose?.()),
       title,
       h('span', { className: 'grow' }),
       ui.rev,
@@ -211,6 +213,7 @@ export class Editor {
       ui.save,
       ui.openShort,
       ui.short,
+      button('設定', '再生のやり方・つまみの音', () => opts.onSettings?.()),
     );
 
     // 左：動画と再生
